@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleDisplayName</key><string>Sanguine</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Sanguine connects directly to your blood pressure cuff to receive measurements without a manufacturer's app or account.</string>
+    <key>NSHealthUpdateUsageDescription</key><string>Sanguine saves your cuff's blood pressure and, if you choose, pulse readings to Apple Health.</string>
+    <key>NSHealthShareUsageDescription</key><string>Sanguine does not request permission to read your Health data.</string>
+    <key>UILaunchScreen</key><dict/>
+    <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+</dict></plist>
