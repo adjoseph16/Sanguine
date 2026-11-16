@@ -1,11 +1,172 @@
 import SwiftUI
 
+let sanguineTint = Color(red: 0.56, green: 0.16, blue: 0.24)
+
 struct ContentView: View {
+    @StateObject private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var showSettings = false
+    @State private var selectedReading: PendingReading?
+
     var body: some View {
         NavigationStack {
-            ContentUnavailableView("Sanguine", systemImage: "heart.fill", description: Text("Your cuff. Your iPhone. Your health."))
-                .navigationTitle("Sanguine")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("From your cuff to Apple Health.").font(.subheadline).foregroundStyle(.secondary)
+                    latestCard
+                    if let error = model.storageError {
+                        Card {
+                            Label("Local storage needs attention", systemImage: "exclamationmark.triangle").font(.headline)
+                            Text(error).font(.subheadline)
+                            if !model.memoryOnly.isEmpty { Text("\(model.memoryOnly.count) reading(s) held in memory only.").font(.footnote) }
+                            Button("Retry local storage") { Task { await model.retryStorage() } }.buttonStyle(.bordered)
+                        }
+                    }
+                    CuffCard(cuff: model.cuff, canReceive: model.canReceive)
+                    healthCard
+                    if !model.pending.isEmpty { waitingCard }
+                    Label("No account. No advertising. No data sent to us.", systemImage: "lock.shield")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: 600).padding(20).frame(maxWidth: .infinity)
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .navigationTitle("Sanguine")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showSettings = true }.labelStyle(.iconOnly)
+                }
+            }
+            .sheet(isPresented: $showSettings) { SettingsView(model: model) }
+            .sheet(item: $selectedReading) { ReadingReview(model: model, reading: $0) }
+            .alert("Sanguine", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+                Button("OK") { model.message = nil }
+            } message: { Text(model.message ?? "") }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { model.cuff.stop() }
+                if phase == .active {
+                    model.refreshPermissions()
+                    Task { await model.saveWaiting() }
+                }
+            }
+            .task { await model.saveWaiting() }
         }
-        .tint(.red)
+        .tint(sanguineTint)
+    }
+
+    private var latestCard: some View {
+        Card {
+            Label("LATEST READING", systemImage: "heart.fill")
+                .font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(sanguineTint)
+            if let item = model.latest {
+                PressureValues(measurement: item.measurement)
+                Text(item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Measurement time needs confirmation")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Label(model.latestStatus, systemImage: model.latestStatus == "Saved to Apple Health" ? "checkmark.circle.fill" : "arrow.right.circle")
+                    .font(.subheadline.weight(.medium))
+                ForEach(item.measurement.warnings, id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Ready when you are.").font(.title2.weight(.semibold)).padding(.top, 8)
+                Text("Connect your cuff, then take a measurement. Your reading will appear here and save to Apple Health when you allow access.")
+                    .foregroundStyle(.secondary).font(.subheadline)
+                Text("Saved readings live in Apple Health. This screen shows only the latest reading received while Sanguine is open.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var healthCard: some View {
+        Card {
+            Label("Apple Health", systemImage: "heart.text.clipboard").font(.headline)
+            Text(model.pressureAllowed ? "Blood pressure writes are enabled." : "Allow Sanguine to save blood pressure. It won't request access to read your Health data.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Toggle("Also save pulse", isOn: $model.includePulse)
+            Text("Applies to new readings. Pulse is saved as Heart Rate, when your cuff provides it.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if model.includePulse && !model.pulseAllowed {
+                Text("Pulse write access is not enabled.").font(.footnote).foregroundStyle(.secondary)
+            }
+            if !model.pressureAllowed || (model.includePulse && !model.pulseAllowed) || model.pending.contains(where: { $0.needsPulse }) {
+                Button {
+                    Task { await model.requestHealthAccess() }
+                } label: {
+                    HStack {
+                        if model.isRequestingAccess { ProgressView() }
+                        Text("Enable Apple Health").frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent).disabled(model.isRequestingAccess || !model.healthAvailable)
+                Text("If you've already declined, change Sanguine's write permissions in the Health app under your profile → Apps.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var waitingCard: some View {
+        Card {
+            HStack {
+                Label("Waiting to save", systemImage: "tray").font(.headline)
+                Spacer()
+                Text("\(model.pending.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text("These readings stay on this iPhone until saved or removed. Tap a reading to check its time or remove it.")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(model.pending) { item in
+                Button { selectedReading = item } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("\(item.measurement.systolic.formatted(.number.precision(.fractionLength(0)))) / \(item.measurement.diastolic.formatted(.number.precision(.fractionLength(0)))) mmHg")
+                                .font(.headline.monospacedDigit())
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        Text(item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Confirm measurement time").font(.footnote)
+                        if let error = model.importErrors[item.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
+                    }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).disabled(model.isSaving)
+                Divider()
+            }
+            Button {
+                Task { await model.saveWaiting() }
+            } label: {
+                HStack {
+                    if model.isSaving { ProgressView() }
+                    Text(model.isSaving ? "Saving…" : "Retry waiting readings")
+                }.frame(maxWidth: .infinity)
+            }.buttonStyle(.bordered).disabled(model.isSaving)
+        }
+    }
+}
+
+struct PressureValues: View {
+    let measurement: BloodPressureMeasurement
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) { values(size: 48); values(size: 32) }
+            Text("Systolic / Diastolic · mmHg").font(.caption).foregroundStyle(.secondary)
+            if let pulse = measurement.pulse {
+                Label("\(pulse.formatted(.number.precision(.fractionLength(0)))) bpm", systemImage: "waveform.path.ecg")
+                    .font(.subheadline.monospacedDigit())
+            }
+        }.accessibilityElement(children: .combine)
+    }
+    private func values(size: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(measurement.systolic.formatted(.number.precision(.fractionLength(0))))
+            Text("/").foregroundStyle(.tertiary)
+            Text(measurement.diastolic.formatted(.number.precision(.fractionLength(0))))
+        }.font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
+    }
+}
+
+struct Card<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { content }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
     }
 }
