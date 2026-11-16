@@ -1,0 +1,299 @@
+import Foundation
+import CoreBluetooth
+import Combine
+
+struct NearbyCuff: Identifiable {
+    let id: UUID
+    let name: String
+    let signal: Int
+}
+
+@MainActor
+// CoreBluetooth delegates run on the main queue supplied when creating the central.
+final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
+    @Published private(set) var status = "Not connected"
+    @Published private(set) var detail = "Connect your A&D UA-651BLE to get started."
+    @Published private(set) var nearby: [NearbyCuff] = []
+    @Published private(set) var isScanning = false
+    @Published private(set) var isConnecting = false
+    @Published private(set) var isReady = false
+    @Published private(set) var battery: Int?
+    @Published private(set) var clockStatus = "Clock not checked"
+    @Published private(set) var events: [String] = []
+    var onMeasurement: ((Data, UUID, String) -> Void)?
+
+    private let pressureService = CBUUID(string: "1810")
+    private let measurementID = CBUUID(string: "2A35")
+    private let dateTimeID = CBUUID(string: "2A08")
+    private let defaults: UserDefaults
+    private var central: CBCentralManager?
+    private var peripherals: [UUID: CBPeripheral] = [:]
+    private var current: CBPeripheral?
+    private var measurement: CBCharacteristic?
+    private var deadline: Task<Void, Never>?
+    private var pendingAction: Action?
+    private enum Action { case scan(Bool), reconnect }
+
+    var hasRememberedCuff: Bool { defaults.string(forKey: "cuffID") != nil }
+    var isActive: Bool { isScanning || isConnecting || isReady }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        super.init()
+    }
+
+    func scan(byName: Bool = false) { prepare(.scan(byName)) }
+    func reconnect() { prepare(.reconnect) }
+
+    private func prepare(_ action: Action) {
+        stop()
+        pendingAction = action
+        if let central { runPendingAction(central) }
+        else { central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionShowPowerAlertKey: false]) }
+    }
+
+    private func runPendingAction(_ central: CBCentralManager) {
+        guard central.state == .poweredOn, let action = pendingAction else { return }
+        pendingAction = nil
+        switch action {
+        case .scan(let byName):
+            nearby = []
+            peripherals = [:]
+            isScanning = true
+            status = "Looking for your cuff"
+            detail = "Hold START on the cuff until Pr appears, then release. Select it below."
+            central.scanForPeripherals(withServices: byName ? nil : [pressureService], options: nil)
+            record(byName ? "Scanning by advertised name" : "Scanning for Blood Pressure Service")
+            setDeadline(seconds: 45) { [weak self] in
+                guard let self else { return }
+                self.central?.stopScan()
+                self.isScanning = false
+                self.status = self.nearby.isEmpty ? "No cuff found" : "Choose your cuff"
+                self.detail = self.nearby.isEmpty ? "Enter pairing mode again and retry. If needed, use Find by name." : "Select your UA-651BLE below."
+            }
+        case .reconnect:
+            guard let text = defaults.string(forKey: "cuffID"), let id = UUID(uuidString: text),
+                  let peripheral = central.retrievePeripherals(withIdentifiers: [id]).first else {
+                status = "Scan to find your cuff"
+                detail = "The previous cuff is not available. Put it in pairing mode and scan again."
+                return
+            }
+            peripherals[peripheral.identifier] = peripheral
+            connect(id: peripheral.identifier)
+        }
+    }
+
+    func connect(id: UUID) {
+        guard let central, central.state == .poweredOn, let peripheral = peripherals[id] else { return }
+        central.stopScan()
+        deadline?.cancel()
+        isScanning = false
+        isConnecting = true
+        isReady = false
+        battery = nil
+        clockStatus = "Checking cuff clock"
+        current = peripheral
+        peripheral.delegate = self
+        status = "Connecting"
+        detail = "Keep the cuff nearby and awake. Accept the iPhone pairing prompt if shown."
+        record("Connecting to selected cuff")
+        central.connect(peripheral)
+        setDeadline(seconds: 30) { [weak self] in
+            self?.fail("Connection timed out", detail: "Wake the cuff or enter pairing mode, then reconnect.")
+        }
+    }
+
+    func stop() {
+        pendingAction = nil
+        deadline?.cancel()
+        central?.stopScan()
+        if let current { central?.cancelPeripheralConnection(current) }
+        current = nil
+        measurement = nil
+        isScanning = false
+        isConnecting = false
+        isReady = false
+        status = "Not connected"
+        detail = "Keep Sanguine open when you want to receive readings."
+    }
+
+    func forget() {
+        stop()
+        defaults.removeObject(forKey: "cuffID")
+        nearby = []
+        peripherals = [:]
+        record("Forgot selected cuff; iOS Bluetooth bonding is managed in Settings")
+    }
+
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        switch central.state {
+        case .poweredOn: runPendingAction(central)
+        case .unknown, .resetting:
+            status = "Bluetooth is starting"
+            detail = "Please wait a moment."
+        case .poweredOff:
+            stop()
+            status = "Bluetooth is off"
+            detail = "Turn on Bluetooth in Settings, then scan again."
+        case .unauthorized:
+            stop()
+            status = "Bluetooth access needed"
+            detail = "Allow Sanguine to use Bluetooth in Settings, then scan again."
+        case .unsupported:
+            stop()
+            status = "Bluetooth is unavailable"
+            detail = "A physical iPhone is required to connect to the cuff."
+        @unknown default:
+            stop()
+            status = "Bluetooth is unavailable"
+        }
+        record("Bluetooth state: \(central.state.rawValue)")
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        guard isScanning else { return }
+        let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? peripheral.name ?? "Blood pressure cuff"
+        let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let normalized = name.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard services.contains(pressureService) || normalized.contains("UA651") else { return }
+        peripherals[peripheral.identifier] = peripheral
+        let candidate = NearbyCuff(id: peripheral.identifier, name: name, signal: RSSI.intValue)
+        nearby.removeAll { $0.id == candidate.id }
+        nearby.append(candidate)
+        nearby.sort { $0.signal > $1.signal }
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral === current else { return }
+        status = "Preparing cuff"
+        record("Connected; discovering services")
+        peripheral.discoverServices(nil)
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === current else { return }
+        fail("Could not connect", detail: error?.localizedDescription ?? "Enter pairing mode and try again.")
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === current else { return }
+        fail("Cuff disconnected", detail: "Your pending readings are kept. Wake the cuff and reconnect for the next measurement.")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard peripheral === current else { return }
+        guard error == nil, let services = peripheral.services else {
+            fail("Could not read cuff services", detail: error?.localizedDescription ?? "Reconnect and try again.")
+            return
+        }
+        guard services.contains(where: { $0.uuid == pressureService }) else {
+            fail("Unsupported cuff", detail: "This device does not expose the standard Blood Pressure Service.")
+            return
+        }
+        for service in services {
+            record("Service \(service.uuid.uuidString)")
+            if [pressureService, CBUUID(string: "180F"), CBUUID(string: "180A")].contains(service.uuid) {
+                peripheral.discoverCharacteristics(nil, for: service)
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        guard peripheral === current else { return }
+        if service.uuid == pressureService {
+            guard error == nil, let characteristic = service.characteristics?.first(where: { $0.uuid == measurementID }),
+                  characteristic.properties.contains(.indicate) else {
+                fail("Measurement transfer unavailable", detail: "The cuff did not expose the expected measurement indications. Reconnect and retry.")
+                return
+            }
+            measurement = characteristic
+            for item in service.characteristics ?? [] { record("Characteristic \(item.uuid.uuidString), properties \(item.properties.rawValue)") }
+            if let clock = service.characteristics?.first(where: { $0.uuid == dateTimeID }), clock.properties.contains(.write) {
+                clockStatus = "Setting cuff clock"
+                peripheral.writeValue(BloodPressureDecoder.clockValue(at: .now), for: clock, type: .withResponse)
+            } else {
+                clockStatus = "Clock update unavailable; check reading times"
+                subscribe(peripheral)
+            }
+            if let feature = service.characteristics?.first(where: { $0.uuid == CBUUID(string: "2A49") }), feature.properties.contains(.read) {
+                peripheral.readValue(for: feature)
+            }
+        } else {
+            for item in service.characteristics ?? [] where ["2A19", "2A24"].contains(item.uuid.uuidString) && item.properties.contains(.read) {
+                peripheral.readValue(for: item)
+            }
+        }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === current, characteristic.uuid == dateTimeID else { return }
+        clockStatus = error == nil ? "Cuff clock set from iPhone" : "Clock update failed; check reading times"
+        record(error == nil ? "Clock write acknowledged" : "Clock write failed")
+        subscribe(peripheral)
+    }
+
+    private func subscribe(_ peripheral: CBPeripheral) {
+        guard let measurement else { return }
+        peripheral.setNotifyValue(true, for: measurement)
+        record("Enabling measurement indications")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === current, characteristic.uuid == measurementID else { return }
+        guard error == nil, characteristic.isNotifying else {
+            fail("Could not receive readings", detail: error?.localizedDescription ?? "Accept the pairing request and reconnect.")
+            return
+        }
+        deadline?.cancel()
+        isConnecting = false
+        isReady = true
+        defaults.set(peripheral.identifier.uuidString, forKey: "cuffID")
+        status = "Ready for a reading"
+        detail = "Press START on your cuff. Keep Sanguine open until the reading arrives."
+        record("Measurement indications enabled")
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === current else { return }
+        guard error == nil, let data = characteristic.value else {
+            record("Characteristic read failed: \(characteristic.uuid.uuidString)")
+            if characteristic.uuid == measurementID {
+                detail = "A reading could not be received. Please reconnect and try again."
+            }
+            return
+        }
+        switch characteristic.uuid.uuidString {
+        case "2A35":
+            record("Received measurement packet (\(data.count) bytes)")
+            onMeasurement?(data, peripheral.identifier, peripheral.name ?? "A&D UA-651BLE")
+        case "2A19":
+            if let percent = data.first, percent <= 100 { battery = Int(percent) }
+        case "2A24": record("Model information received")
+        case "2A49": record("Blood pressure feature information received")
+        default: break
+        }
+    }
+
+    private func fail(_ title: String, detail: String) {
+        stop()
+        status = title
+        self.detail = detail
+        record(title)
+    }
+
+    private func record(_ text: String) {
+        events.append(text)
+        if events.count > 60 { events.removeFirst(events.count - 60) }
+    }
+
+    private func setDeadline(seconds: UInt64, action: @escaping @MainActor () -> Void) {
+        deadline?.cancel()
+        deadline = Task {
+            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            action()
+        }
+    }
+}
