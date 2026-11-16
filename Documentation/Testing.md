@@ -1,0 +1,40 @@
+# Testing Sanguine
+
+Initial validation: Xcode 27.0, iPhone 17 Pro Max simulator running iOS 26.5. All 28 unit tests and 2 UI tests passed. The simulator app was built with signing enabled so its simulated HealthKit entitlement was included. The [home-screen screenshot](Screenshots/Home.png) comes from that UI test run. Real BLE reception and a final Health save on the physical iPhone remain unverified.
+
+## Automated checks
+
+The shared Sanguine scheme runs unit tests for BLE packets, IEEE 11073 SFLOATs, kPa conversion, optional fields, incomplete packets, dates, atomic storage failures, replay suppression, partial Health saves, and Health correlation construction. UI tests cover first launch, the privacy screen, pairing help, and pulse preference persistence.
+
+With Xcode selected, run:
+
+```sh
+xcodebuild -project Sanguine.xcodeproj -scheme Sanguine \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' test
+```
+
+Choose an installed simulator name if that device is unavailable. Health sample tests construct native HealthKit objects; the import coordinator uses a test writer. They do not validate a production Health database or a physical Bluetooth link.
+
+## First on-device test
+
+1. Open Sanguine.xcodeproj in Xcode. Choose your Apple development team for the app and test targets, and a unique bundle identifier if necessary. Keep the HealthKit capability enabled. Select your connected iPhone and run Sanguine.
+2. Tap Enable Apple Health and allow systolic and diastolic writes. Leave Also save pulse off for the first test. No Health read access should be requested.
+3. Tap Connect a cuff and allow Bluetooth. Hold the cuff's START button until Pr appears, then release. Select the UA-651BLE. Accept the system pairing prompt if it appears. The cuff should display End, and Sanguine should show Ready for a reading.
+4. Follow the cuff manual to take a reading, using its physical START button. Keep Sanguine open. Compare systolic, diastolic, pulse, and timestamp with the cuff and iPhone. Verify the displayed Health save status.
+5. In Apple Health, open Heart → Blood Pressure → Show All Data. Confirm the two pressure values are paired as one reading, have the correct time, and show Sanguine as the source.
+6. Enable Also save pulse, grant Heart Rate write access, and verify pulse from a subsequent ordinary reading appears under Heart Rate. Sanguine should not request read permissions.
+
+## Follow-up hardware checks
+
+- Let the cuff sleep, then wake it and reconnect. Confirm subsequent readings arrive.
+- Take an ordinary reading with Sanguine closed, then reopen and reconnect. Check whether the cuff sends the stored record, and confirm its original time. Do not assume historical replay works until tested on this unit.
+- Reconnect again and check that the same timestamped record does not produce a second Health entry.
+- Deny blood pressure writes. A received reading should wait locally and survive an app restart. Enable access in Apple Health and retry; it should save once.
+- With pulse enabled, deny only Heart Rate writes. Blood pressure should save, with pulse waiting. Retry after granting access. Blood pressure should not be written again.
+- Turn off Bluetooth or decline Bluetooth permission and check the connection message. Restore access and scan again.
+- Background the app during a connection. Collection should stop; reconnect after returning. No background operation is promised.
+- Check a reading immediately after the first pairing and after battery replacement to validate cuff clock synchronization. Hardware revisions may differ.
+
+Use Settings → Connection details to inspect in-memory service discovery and subscription events. These events do not include measurement values. Record whether pairing reached End, whether Sanguine reached Ready, and which step failed when reporting a hardware problem.
+
+No physical-cuff checks have been completed during initial development. The first real transfer and the final Apple Health save must be confirmed on the user's iPhone.
