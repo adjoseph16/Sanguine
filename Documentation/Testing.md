@@ -27,6 +27,7 @@ Choose an installed simulator name if that device is unavailable. Health sample 
 ## Follow-up hardware checks
 
 - Let the cuff sleep, then wake it and reconnect. Confirm subsequent readings arrive.
+- Leave the home screen open with a saved cuff. Sanguine should try reconnecting immediately and every 30 seconds while idle. Opening Settings or pairing help pauses new attempts. Tapping Disconnect pauses automatic attempts until the next home visit or a manual reconnect. Verify that existing scans and connections are never interrupted by a retry.
 - Take an ordinary reading with Sanguine closed, then reopen and reconnect. Check whether the cuff sends the stored record, and confirm its original time. Do not assume historical replay works until tested on this unit.
 - Reconnect again and check that the same timestamped record does not produce a second Health entry.
 - Deny blood pressure writes. A received reading should wait locally and survive an app restart. Enable access in Apple Health and retry; it should save once.

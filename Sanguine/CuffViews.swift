@@ -3,6 +3,7 @@ import SwiftUI
 struct CuffCard: View {
     @ObservedObject var cuff: CuffConnection
     let canReceive: Bool
+    let autoReconnectEnabled: Bool
     @State private var showPairing = false
     var body: some View {
         Card {
@@ -31,7 +32,7 @@ struct CuffCard: View {
                 }.buttonStyle(.bordered).disabled(!canReceive || cuff.isConnecting || cuff.isReady)
             }
             if cuff.isActive {
-                Button(cuff.isScanning ? "Stop looking" : "Disconnect") { cuff.stop() }.buttonStyle(.bordered)
+                Button(cuff.isScanning ? "Stop looking" : "Disconnect") { cuff.disconnectForNow() }.buttonStyle(.bordered)
             } else {
                 if cuff.hasRememberedCuff {
                     Button("Reconnect cuff") { cuff.reconnect() }.buttonStyle(.borderedProminent).disabled(!canReceive)
@@ -42,7 +43,13 @@ struct CuffCard: View {
             }
             Button("Pairing help") { showPairing = true }.font(.footnote)
             Text("A&D Medical UA-651BLE · Keep this app open to sync.").font(.footnote).foregroundStyle(.secondary)
-        }.sheet(isPresented: $showPairing) { PairingHelp() }
+        }
+        .sheet(isPresented: $showPairing) { PairingHelp() }
+        .task(id: autoReconnectEnabled && canReceive && !showPairing) {
+            guard autoReconnectEnabled, canReceive, !showPairing else { return }
+            cuff.beginHomeVisit()
+            await HomeReconnectLoop.run { cuff.reconnectIfIdle() }
+        }
     }
 }
 

@@ -22,7 +22,8 @@ struct ContentView: View {
                             Button("Retry local storage") { Task { await model.retryStorage() } }.buttonStyle(.bordered)
                         }
                     }
-                    CuffCard(cuff: model.cuff, canReceive: model.canReceive)
+                    CuffCard(cuff: model.cuff, canReceive: model.canReceive,
+                             autoReconnectEnabled: scenePhase == .active && !showSettings && selectedReading == nil && model.message == nil)
                     healthCard
                     if !model.pending.isEmpty { waitingCard }
                     Label("No account. No advertising. No data sent to us.", systemImage: "lock.shield")

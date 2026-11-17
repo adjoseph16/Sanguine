@@ -38,6 +38,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     private var measurement: CBCharacteristic?
     private var deadline: Task<Void, Never>?
     private var pendingAction: Action?
+    private var automaticReconnectPaused = false
     private enum Action { case scan(Bool), reconnect }
 
     var hasRememberedCuff: Bool { rememberedCuff != nil }
@@ -51,8 +52,31 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         super.init()
     }
 
-    func scan(byName: Bool = false) { prepare(.scan(byName)) }
-    func reconnect() { prepare(.reconnect) }
+    func scan(byName: Bool = false) {
+        // Leave time to choose a different cuff without an automatic attempt intervening.
+        automaticReconnectPaused = true
+        prepare(.scan(byName))
+    }
+
+    func reconnect() {
+        automaticReconnectPaused = false
+        prepare(.reconnect)
+    }
+
+    func beginHomeVisit() { automaticReconnectPaused = false }
+
+    func reconnectIfIdle() {
+        guard hasRememberedCuff, !automaticReconnectPaused, !isActive, pendingAction == nil else { return }
+        // Automatic retries never ask for Bluetooth permission or interrupt an unavailable radio.
+        guard CBManager.authorization == .allowedAlways else { return }
+        if let central, central.state != .poweredOn { return }
+        prepare(.reconnect)
+    }
+
+    func disconnectForNow() {
+        automaticReconnectPaused = true
+        stop()
+    }
 
     private func prepare(_ action: Action) {
         stop()
@@ -94,6 +118,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func connect(id: UUID) {
         guard let central, central.state == .poweredOn, let peripheral = peripherals[id] else { return }
+        automaticReconnectPaused = false
         central.stopScan()
         deadline?.cancel()
         isScanning = false
