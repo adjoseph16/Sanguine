@@ -17,7 +17,7 @@ struct SettingsView: View {
                 Section("Your data") {
                     Text("\(model.pending.count) reading(s) waiting to save")
                     Text("There is no permanent reading history in Sanguine. Find your saved measurements in Apple Health → Heart → Blood Pressure, and pulse in Heart Rate.")
-                    Text("Deleting Sanguine removes its local queue and duplicate tracking. Health records remain; replaying cuff memory after reinstalling may import duplicates.")
+                    Text("Deleting Sanguine removes its local queue and duplicate tracking. Apple Health records remain; replaying cuff memory after reinstalling may import duplicates.")
                 }
                 Section("Cuff") {
                     Text("A&D Medical UA-651BLE")
@@ -46,7 +46,9 @@ private struct ConnectionDetails: View {
         List {
             Section { Text("Temporary connection events stay in memory. They contain no blood pressure or pulse values.") }
             Section("Current session") {
-                if cuff.events.isEmpty { Text("No connection events yet.").foregroundStyle(.secondary) }
+                if cuff.events.isEmpty {
+                    Text("No connection events yet.").foregroundStyle(.secondary)
+                }
                 ForEach(Array(cuff.events.enumerated()), id: \.offset) { _, event in Text(event).font(.caption.monospaced()) }
             }
         }.navigationTitle("Connection details")
