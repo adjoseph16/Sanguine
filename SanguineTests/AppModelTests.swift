@@ -108,6 +108,39 @@ final class AppModelTests: XCTestCase {
         await model.requestHealthAccess()
         XCTAssertEqual(health.requestedPulse, [false, true])
     }
+
+    func testBulkRemovalDoesNotWriteOrDeletePreviouslySavedHealthData() async throws {
+        let (model, health, journal) = try setup(pulse: true)
+        health.canSavePulse = false
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        model.receive(packet(second: 1), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        let ids = Set(model.pending.map(\.id))
+        XCTAssertEqual(health.pressureIDs.count, 2)
+        XCTAssertEqual(ids.count, 2)
+        model.discard(ids: ids)
+        XCTAssertTrue(model.pending.isEmpty)
+        XCTAssertTrue(model.importErrors.isEmpty)
+        XCTAssertEqual(journal.state.completed, ids)
+        XCTAssertEqual(health.pressureIDs.count, 2)
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        XCTAssertTrue(model.pending.isEmpty)
+        XCTAssertEqual(health.pressureIDs.count, 2)
+    }
+
+    func testBulkRemovalUsesOnlyCapturedSelection() async throws {
+        let (model, health, _) = try setup()
+        health.canSavePressure = false
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        let captured = Set(model.pending.map(\.id))
+        model.receive(packet(second: 1), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        model.discard(ids: captured)
+        XCTAssertEqual(model.pending.count, 1)
+        XCTAssertTrue(captured.isDisjoint(with: model.pending.map(\.id)))
+    }
 }
 
 @MainActor

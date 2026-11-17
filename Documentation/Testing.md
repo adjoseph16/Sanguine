@@ -4,6 +4,8 @@ Initial validation: Xcode 27.0, iPhone 17 Pro Max simulator running iOS 26.5. Al
 
 ## Automated checks
 
+The November 17 UX update passed 39 unit tests and 2 UI tests on the same simulator. Added coverage checks reconnect-loop cancellation, saved-cuff restoration and forgetting, selective bulk removal, and preserving newly arriving readings and existing Health saves during removal. Periodic reconnection with a physical cuff still needs device verification.
+
 The shared Sanguine scheme runs unit tests for BLE packets, IEEE 11073 SFLOATs, kPa conversion, optional fields, incomplete packets, dates, atomic storage failures, replay suppression, partial Health saves, and Health correlation construction. UI tests cover first launch, the privacy screen, pairing help, and pulse preference persistence.
 
 With Xcode selected, run:
@@ -31,6 +33,9 @@ Choose an installed simulator name if that device is unavailable. Health sample 
 - Take an ordinary reading with Sanguine closed, then reopen and reconnect. Check whether the cuff sends the stored record, and confirm its original time. Do not assume historical replay works until tested on this unit.
 - Reconnect again and check that the same timestamped record does not produce a second Health entry.
 - Deny blood pressure writes. A received reading should wait locally and survive an app restart. Enable access in Apple Health and retry; it should save once.
+- With multiple waiting readings, tap Select, choose a subset, and remove it. Confirm unselected readings remain. Use Select all to clear the section, and verify the confirmation does not remove anything already in Apple Health. New readings arriving after the confirmation opens must remain outside that removal.
+- On a fresh installation, Settings must not show a cuff or Forget cuff. After pairing it should show the cuff's actual Bluetooth name. Forget cuff must hide that section immediately and keep it hidden after relaunch.
+- With several waiting readings, tap Select, choose a subset or Select all, and confirm Remove selected. Only that selection should disappear. Canceling should keep the queue. Existing Health samples must remain, and later cuff replay of removed timestamped entries must not re-add them.
 - With pulse enabled, deny only Heart Rate writes. Blood pressure should save, with pulse waiting. Retry after granting access. Blood pressure should not be written again.
 - Turn off Bluetooth or decline Bluetooth permission and check the connection message. Restore access and scan again.
 - Background the app during a connection. Collection should stop; reconnect after returning. No background operation is promised.

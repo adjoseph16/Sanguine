@@ -91,10 +91,16 @@ final class ImportJournal {
     }
 
     func discard(id: String) throws {
+        try discard(ids: [id])
+    }
+
+    func discard(ids: Set<String>) throws {
+        let pendingIDs = Set(state.pending.map(\.id)).intersection(ids)
+        guard !pendingIDs.isEmpty else { return }
         try mutate { state in
-            state.pending.removeAll { $0.id == id }
+            state.pending.removeAll { pendingIDs.contains($0.id) }
             // Respect explicit removal if the cuff replays this same reading later.
-            state.completed.insert(id)
+            state.completed.formUnion(pendingIDs)
         }
     }
 

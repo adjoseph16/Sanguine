@@ -115,13 +115,18 @@ final class AppModel: ObservableObject {
     }
 
     func discard(id: String) {
+        discard(ids: [id])
+    }
+
+    func discard(ids: Set<String>) {
         guard !isSaving, let journal else { return }
+        let removedIDs = Set(journal.state.pending.map(\.id)).intersection(ids)
         do {
-            try journal.discard(id: id)
+            try journal.discard(ids: removedIDs)
             pending = journal.state.pending
-            importErrors[id] = nil
-            if latest?.id == id { latestStatus = "Removed from waiting readings" }
-        } catch { message = "Could not remove this waiting reading. \(error.localizedDescription)" }
+            for id in removedIDs { importErrors[id] = nil }
+            if let latest, removedIDs.contains(latest.id) { latestStatus = "Removed from waiting readings" }
+        } catch { message = "Could not remove the waiting readings. \(error.localizedDescription)" }
     }
 
     func saveWaiting() async {

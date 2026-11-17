@@ -81,4 +81,34 @@ final class ImportJournalTests: XCTestCase {
         let item = PendingReading(measurement: value, payload: Data(), deviceID: "1", deviceName: "Cuff", includePulse: false, receivedAt: now)
         XCTAssertNil(item.date)
     }
+
+    func testBulkRemovalIsDurableAndLeavesUnselectedReadings() throws {
+        let location = directory()
+        let journal = try ImportJournal(directory: location)
+        let first = reading(dated: false)
+        let second = reading(dated: false)
+        let third = reading(dated: false)
+        for item in [first, second, third] { try journal.enqueue(item) }
+        try journal.discard(ids: [first.id, third.id, "not-in-queue"])
+        let reopened = try ImportJournal(directory: location)
+        XCTAssertEqual(reopened.state.pending, [second])
+        XCTAssertEqual(reopened.state.completed, [first.id, third.id])
+        XCTAssertFalse(try reopened.enqueue(first))
+        XCTAssertFalse(try reopened.enqueue(third))
+    }
+
+    func testBulkRemovalFailureKeepsEntireSelection() throws {
+        var failWrites = false
+        let journal = try ImportJournal(directory: directory()) { _, _ in
+            if failWrites { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        let first = reading(dated: false)
+        let second = reading(dated: false)
+        try journal.enqueue(first)
+        try journal.enqueue(second)
+        failWrites = true
+        XCTAssertThrowsError(try journal.discard(ids: [first.id, second.id]))
+        XCTAssertEqual(journal.state.pending, [first, second])
+        XCTAssertTrue(journal.state.completed.isEmpty)
+    }
 }

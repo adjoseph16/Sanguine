@@ -7,6 +7,10 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSettings = false
     @State private var selectedReading: PendingReading?
+    @State private var selectingReadings = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var removalIDs: Set<String> = []
+    @State private var confirmRemoval = false
 
     var body: some View {
         NavigationStack {
@@ -43,6 +47,19 @@ struct ContentView: View {
             .alert("Sanguine", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
                 Button("OK") { model.message = nil }
             } message: { Text(model.message ?? "") }
+            .confirmationDialog("Remove \(removalIDs.count) waiting reading(s)?", isPresented: $confirmRemoval, titleVisibility: .visible) {
+                Button("Remove selected readings", role: .destructive) {
+                    model.discard(ids: removalIDs)
+                    selectedIDs.subtract(removalIDs)
+                    removalIDs = []
+                }.disabled(model.isSaving)
+            } message: {
+                Text("Unsaved data for these readings will be removed from Sanguine. Anything already saved to Apple Health will remain.")
+            }
+            .onChange(of: model.pending.map(\.id)) { _, ids in
+                selectedIDs.formIntersection(ids)
+                if ids.isEmpty { selectingReadings = false }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { model.cuff.stop() }
                 if phase == .active {
@@ -111,24 +128,52 @@ struct ContentView: View {
                 Label("Waiting to save", systemImage: "tray").font(.headline)
                 Spacer()
                 Text("\(model.pending.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                Button(selectingReadings ? "Done" : "Select") {
+                    selectingReadings.toggle()
+                    selectedIDs = []
+                }.font(.subheadline).disabled(model.isSaving)
             }
             Text("These readings stay on this iPhone until saved or removed. Tap a reading to check its time or remove it.")
                 .font(.footnote).foregroundStyle(.secondary)
+            if selectingReadings {
+                HStack {
+                    Button("Select all") { selectedIDs = Set(model.pending.map(\.id)) }
+                    Spacer()
+                    Button("Clear selection") { selectedIDs = [] }.disabled(selectedIDs.isEmpty)
+                }.font(.subheadline).disabled(model.isSaving)
+            }
             ForEach(model.pending) { item in
-                Button { selectedReading = item } label: {
+                Button {
+                    if selectingReadings {
+                        if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
+                        else { selectedIDs.insert(item.id) }
+                    } else { selectedReading = item }
+                } label: {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
+                            if selectingReadings {
+                                Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(sanguineTint)
+                            }
                             Text("\(item.measurement.systolic.formatted(.number.precision(.fractionLength(0)))) / \(item.measurement.diastolic.formatted(.number.precision(.fractionLength(0)))) mmHg")
                                 .font(.headline.monospacedDigit())
                             Spacer()
-                            Image(systemName: "chevron.right").font(.caption)
+                            if !selectingReadings { Image(systemName: "chevron.right").font(.caption) }
                         }
                         Text(item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Confirm measurement time").font(.footnote)
                         if let error = model.importErrors[item.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
                     }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(model.isSaving)
+                .accessibilityValue(selectingReadings ? (selectedIDs.contains(item.id) ? "Selected" : "Not selected") : "")
                 Divider()
+            }
+            if selectingReadings {
+                Button("Remove selected (\(selectedIDs.count))", role: .destructive) {
+                    // Capture only this selection; readings arriving while confirming stay untouched.
+                    removalIDs = selectedIDs.intersection(model.pending.map(\.id))
+                    confirmRemoval = true
+                }.buttonStyle(.bordered).disabled(selectedIDs.isEmpty || model.isSaving)
             }
             Button {
                 Task { await model.saveWaiting() }
