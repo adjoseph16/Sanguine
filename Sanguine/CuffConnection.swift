@@ -131,7 +131,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         status = "Connecting"
         detail = "Keep the cuff nearby and awake. Accept the iPhone pairing prompt if shown."
         record("Connecting to selected cuff")
-        central.connect(peripheral)
+        central.connect(peripheral, options: [CBConnectPeripheralOptionEnableAutoReconnect: true])
         setDeadline(seconds: 30) { [weak self] in
             self?.fail("Connection timed out", detail: "Wake the cuff or enter pairing mode, then reconnect.")
         }
@@ -204,6 +204,11 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         guard peripheral === current else { return }
         status = "Preparing cuff"
         record("Connected; discovering services")
+        // A reconnect may have waited much longer than an initial connection attempt.
+        // Bound service setup from this new connection, not from the previous reading.
+        setDeadline(seconds: 30) { [weak self] in
+            self?.fail("Cuff setup timed out", detail: "The cuff connected but did not finish preparing. Please reconnect.")
+        }
         peripheral.discoverServices(nil)
     }
 
@@ -213,8 +218,39 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        handleDisconnection(central, peripheral: peripheral, isReconnecting: false, error: error)
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
+                        timestamp: CFAbsoluteTime, isReconnecting: Bool, error: Error?) {
+        handleDisconnection(central, peripheral: peripheral, isReconnecting: isReconnecting, error: error)
+    }
+
+    private func handleDisconnection(_ central: CBCentralManager, peripheral: CBPeripheral,
+                                     isReconnecting: Bool, error: Error?) {
+        // Explicit Disconnect, Forget and app-background actions clear current, so they
+        // never restart a connection. Keep an unexpected remote disconnect recoverable.
         guard peripheral === current else { return }
-        fail("Cuff disconnected", detail: "Your pending readings are kept. Wake the cuff and reconnect for the next measurement.")
+        deadline?.cancel()
+        measurement = nil
+        isReady = false
+        isConnecting = true
+        status = "Waiting for cuff"
+        detail = "The cuff ended its connection. Sanguine will reconnect automatically when it is available for your next reading. Keep the app open."
+        if let error {
+            let reason = error as NSError
+            record("Remote disconnect: \(reason.domain) code \(reason.code)")
+        } else {
+            record("Cuff ended connection without an error")
+        }
+        if isReconnecting {
+            record("iOS is automatically reconnecting to the cuff")
+        } else {
+            // CoreBluetooth connection requests can remain pending until the cuff
+            // advertises again. Do not impose a timeout and create gaps between readings.
+            central.connect(peripheral, options: [CBConnectPeripheralOptionEnableAutoReconnect: true])
+            record("Waiting for the cuff with a pending reconnect request")
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {

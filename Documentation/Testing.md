@@ -29,6 +29,7 @@ Choose an installed simulator name if that device is unavailable. Health sample 
 ## Follow-up hardware checks
 
 - Let the cuff sleep, then wake it and reconnect. Confirm subsequent readings arrive.
+- After receiving a reading, if the cuff closes its BLE link while its display remains on, Sanguine should show Waiting for cuff and keep a reconnect request pending. A subsequent ordinary measurement should arrive without tapping Reconnect. Check Connection details for whether iOS handled auto-reconnection or Sanguine queued the fallback request. Explicit Disconnect and backgrounding must still stop this waiting connection.
 - Leave the home screen open with a saved cuff. Sanguine should try reconnecting immediately and every 30 seconds while idle. Opening Settings or pairing help pauses new attempts. Tapping Disconnect pauses automatic attempts until the next home visit or a manual reconnect. Verify that existing scans and connections are never interrupted by a retry.
 - Take an ordinary reading with Sanguine closed, then reopen and reconnect. Check whether the cuff sends the stored record, and confirm its original time. Do not assume historical replay works until tested on this unit.
 - Reconnect again and check that the same timestamped record does not produce a second Health entry.
