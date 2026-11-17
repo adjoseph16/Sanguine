@@ -3,7 +3,6 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var forgetCuff = false
     var body: some View {
         NavigationStack {
             List {
@@ -19,12 +18,7 @@ struct SettingsView: View {
                     Text("There is no permanent reading history in Sanguine. Find your saved measurements in Apple Health → Heart → Blood Pressure, and pulse in Heart Rate.")
                     Text("Deleting Sanguine removes its local queue and duplicate tracking. Apple Health records remain; replaying cuff memory after reinstalling may import duplicates.")
                 }
-                Section("Cuff") {
-                    Text("A&D Medical UA-651BLE")
-                    Button("Forget cuff", role: .destructive) { forgetCuff = true }
-                    Text("This removes Sanguine's remembered cuff. If needed, also forget it in iPhone Bluetooth Settings.").font(.footnote)
-                    NavigationLink("Connection details") { ConnectionDetails(cuff: model.cuff) }
-                }
+                SavedCuffSection(cuff: model.cuff)
                 Section("About") {
                     Text("Sanguine 0.1")
                     Text("Receives readings from your cuff. Follow the cuff's instruction manual for use and interpretation.")
@@ -33,8 +27,24 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+
+private struct SavedCuffSection: View {
+    @ObservedObject var cuff: CuffConnection
+    @State private var forgetCuff = false
+
+    var body: some View {
+        if let saved = cuff.rememberedCuff {
+            Section("Cuff") {
+                Text(saved.name)
+                Button("Forget cuff", role: .destructive) { forgetCuff = true }
+                Text("This removes Sanguine's remembered cuff. If needed, also forget it in iPhone Bluetooth Settings.").font(.footnote)
+                NavigationLink("Connection details") { ConnectionDetails(cuff: cuff) }
+            }
             .confirmationDialog("Forget the selected cuff?", isPresented: $forgetCuff, titleVisibility: .visible) {
-                Button("Forget cuff", role: .destructive) { model.cuff.forget() }
+                Button("Forget cuff", role: .destructive) { cuff.forget() }
             }
         }
     }

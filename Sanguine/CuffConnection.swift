@@ -8,6 +8,11 @@ struct NearbyCuff: Identifiable {
     let signal: Int
 }
 
+struct SavedCuff: Equatable {
+    let id: UUID
+    let name: String
+}
+
 @MainActor
 // CoreBluetooth delegates run on the main queue supplied when creating the central.
 final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
@@ -20,6 +25,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     @Published private(set) var battery: Int?
     @Published private(set) var clockStatus = "Clock not checked"
     @Published private(set) var events: [String] = []
+    @Published private(set) var rememberedCuff: SavedCuff?
     var onMeasurement: ((Data, UUID, String) -> Void)?
 
     private let pressureService = CBUUID(string: "1810")
@@ -34,11 +40,14 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     private var pendingAction: Action?
     private enum Action { case scan(Bool), reconnect }
 
-    var hasRememberedCuff: Bool { defaults.string(forKey: "cuffID") != nil }
+    var hasRememberedCuff: Bool { rememberedCuff != nil }
     var isActive: Bool { isScanning || isConnecting || isReady }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let text = defaults.string(forKey: "cuffID"), let id = UUID(uuidString: text) {
+            rememberedCuff = SavedCuff(id: id, name: defaults.string(forKey: "cuffName") ?? "Blood pressure cuff")
+        }
         super.init()
     }
 
@@ -72,8 +81,8 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
                 self.detail = self.nearby.isEmpty ? "Enter pairing mode again and retry. If needed, use Find by name." : "Select your UA-651BLE below."
             }
         case .reconnect:
-            guard let text = defaults.string(forKey: "cuffID"), let id = UUID(uuidString: text),
-                  let peripheral = central.retrievePeripherals(withIdentifiers: [id]).first else {
+            guard let saved = rememberedCuff,
+                  let peripheral = central.retrievePeripherals(withIdentifiers: [saved.id]).first else {
                 status = "Scan to find your cuff"
                 detail = "The previous cuff is not available. Put it in pairing mode and scan again."
                 return
@@ -120,6 +129,8 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     func forget() {
         stop()
         defaults.removeObject(forKey: "cuffID")
+        defaults.removeObject(forKey: "cuffName")
+        rememberedCuff = nil
         nearby = []
         peripherals = [:]
         record("Forgot selected cuff; iOS Bluetooth bonding is managed in Settings")
@@ -249,6 +260,9 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         isConnecting = false
         isReady = true
         defaults.set(peripheral.identifier.uuidString, forKey: "cuffID")
+        let name = peripheral.name ?? "Blood pressure cuff"
+        defaults.set(name, forKey: "cuffName")
+        rememberedCuff = SavedCuff(id: peripheral.identifier, name: name)
         status = "Ready for a reading"
         detail = "Press START on your cuff. Keep Sanguine open until the reading arrives."
         record("Measurement indications enabled")

@@ -17,6 +17,9 @@ final class SanguineUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts["No ads, analytics, or network requests"].exists)
         XCTAssertTrue(app.staticTexts["No permission to read your Health data"].exists)
+        app.swipeUp()
+        XCTAssertFalse(app.buttons["Forget cuff"].exists)
+        XCTAssertFalse(app.staticTexts["A&D Medical UA-651BLE"].exists)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.navigationBars["Sanguine"].exists)
     }
