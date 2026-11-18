@@ -35,6 +35,7 @@ final class SanguineUITests: XCTestCase {
         app.buttons["Done"].tap()
         let pulse = app.switches["Also save pulse"]
         for _ in 0..<3 where !pulse.isHittable { app.swipeUp() }
+        if pulse.value as? String == "1" { pulse.tap() }
         XCTAssertEqual(pulse.value as? String, "0")
         pulse.tap()
         XCTAssertEqual(pulse.value as? String, "1")

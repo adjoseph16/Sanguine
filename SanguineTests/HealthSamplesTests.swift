@@ -19,6 +19,12 @@ final class HealthSamplesTests: XCTestCase {
         XCTAssertEqual(diastolic.quantity.doubleValue(for: .millimeterOfMercury()), 78)
         XCTAssertEqual(sample.startDate, item.date)
         XCTAssertEqual(systolic.device?.manufacturer, "A&D Medical")
+        XCTAssertNotNil(systolic.metadata?[HKMetadataKeySyncIdentifier])
+        XCTAssertNotNil(diastolic.metadata?[HKMetadataKeySyncIdentifier])
+        XCTAssertEqual(systolic.metadata?["SanguineReadingIdentifier"] as? String, item.id)
+        XCTAssertNotNil(sample.metadata?[HKMetadataKeySyncIdentifier])
+        XCTAssertEqual(sample.device, systolic.device)
+        XCTAssertEqual(sample.device, diastolic.device)
     }
 
     func testRetryIdentifiersAreStableAndSeparateAcrossComponents() throws {
@@ -26,9 +32,9 @@ final class HealthSamplesTests: XCTestCase {
         let first = try HealthSamples.pressure(item)
         let retry = try HealthSamples.pressure(item)
         let pulse = try HealthSamples.pulse(item)
-        XCTAssertEqual(first.metadata?[HKMetadataKeySyncIdentifier] as? String, retry.metadata?[HKMetadataKeySyncIdentifier] as? String)
-        XCTAssertNotEqual(first.metadata?[HKMetadataKeySyncIdentifier] as? String, pulse.metadata?[HKMetadataKeySyncIdentifier] as? String)
-        XCTAssertEqual(first.metadata?[HKMetadataKeySyncVersion] as? Int, 1)
+        XCTAssertEqual(first.metadata?["SanguineComponentIdentifier"] as? String, retry.metadata?["SanguineComponentIdentifier"] as? String)
+        XCTAssertNotEqual(first.metadata?["SanguineComponentIdentifier"] as? String, pulse.metadata?[HKMetadataKeySyncIdentifier] as? String)
+        XCTAssertEqual(pulse.metadata?[HKMetadataKeySyncVersion] as? Int, 1)
         XCTAssertEqual(pulse.quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute())), 61)
     }
 
@@ -38,4 +44,5 @@ final class HealthSamplesTests: XCTestCase {
         XCTAssertThrowsError(try HealthSamples.pressure(item))
         XCTAssertThrowsError(try HealthSamples.pulse(item))
     }
+
 }

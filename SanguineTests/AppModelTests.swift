@@ -141,6 +141,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.pending.count, 1)
         XCTAssertTrue(captured.isDisjoint(with: model.pending.map(\.id)))
     }
+
+    func testUnverifiedHealthSaveKeepsReadingAndNeverClaimsSuccess() async throws {
+        let (model, health, journal) = try setup()
+        health.pressureError = HealthSaveError.pressureNotVerified
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        XCTAssertEqual(journal.state.pending.count, 1)
+        XCTAssertFalse(journal.state.pending[0].bloodPressureSaved)
+        XCTAssertTrue(journal.state.completed.isEmpty)
+        XCTAssertNotEqual(model.latestStatus, "Saved to Apple Health")
+        XCTAssertNotNil(model.importErrors[journal.state.pending[0].id])
+        health.pressureError = nil
+        await model.saveWaiting()
+        XCTAssertTrue(journal.state.pending.isEmpty)
+        XCTAssertEqual(model.latestStatus, "Saved to Apple Health")
+    }
+
+    func testLatestReadingCanBeRetriedAfterItsLocalReceiptWasCompleted() async throws {
+        let (model, health, journal) = try setup()
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        XCTAssertTrue(journal.state.pending.isEmpty)
+        health.pressureError = HealthSaveError.pressureNotVerified
+        await model.retryLatestSave()
+        XCTAssertEqual(model.pending.count, 1)
+        XCTAssertFalse(journal.state.pending[0].bloodPressureSaved)
+        XCTAssertNotEqual(model.latestStatus, "Saved to Apple Health")
+        health.pressureError = nil
+        await model.saveWaiting()
+        XCTAssertTrue(model.pending.isEmpty)
+        XCTAssertEqual(model.latestStatus, "Saved to Apple Health")
+    }
 }
 
 @MainActor
@@ -152,10 +184,12 @@ private final class MockHealthWriter: HealthWriting {
     var pulseIDs: [String] = []
     var requestedPulse: [Bool] = []
     var onFirstPressure: (() -> Void)?
+    var pressureError: Error?
 
     func requestAccess(includePulse: Bool) async throws { requestedPulse.append(includePulse) }
     func savePressure(_ reading: PendingReading) async throws {
         guard canSavePressure else { throw HealthSaveError.pressurePermission }
+        if let pressureError { throw pressureError }
         pressureIDs.append(reading.id)
         if pressureIDs.count == 1 { onFirstPressure?() }
     }

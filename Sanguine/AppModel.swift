@@ -160,4 +160,20 @@ final class AppModel: ObservableObject {
             pending = journal.state.pending
         }
     }
+
+    func retryLatestSave() async {
+        guard !isSaving, let latest, let journal else { return }
+        guard latest.date != nil else {
+            message = "Confirm the measurement time in Waiting to save before retrying."
+            return
+        }
+        do {
+            // Put the values back on disk before doing any Health work. Native sync
+            // identifiers make a repeat of a real saved record idempotent.
+            try journal.retry(latest)
+            pending = journal.state.pending
+            latestStatus = "Checking Apple Health save"
+            await saveWaiting()
+        } catch { message = "Could not queue this reading for another save. \(error.localizedDescription)" }
+    }
 }

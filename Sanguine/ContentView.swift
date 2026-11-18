@@ -82,6 +82,10 @@ struct ContentView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
                 Label(model.latestStatus, systemImage: model.latestStatus == "Saved to Apple Health" ? "checkmark.circle.fill" : "arrow.right.circle")
                     .font(.subheadline.weight(.medium))
+                if !model.pending.contains(where: { $0.id == item.id }) {
+                    Button("Check and retry Health save") { Task { await model.retryLatestSave() } }
+                        .font(.subheadline).disabled(model.isSaving || item.date == nil || model.storageError != nil)
+                }
                 ForEach(item.measurement.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
                 }

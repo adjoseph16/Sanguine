@@ -94,6 +94,19 @@ final class ImportJournal {
         try discard(ids: [id])
     }
 
+    /// Explicitly retry a previously completed or removed reading without dropping
+    /// progress for an item that is already in the queue.
+    func retry(_ reading: PendingReading) throws {
+        guard !state.pending.contains(where: { $0.id == reading.id }) else { return }
+        var item = reading
+        item.bloodPressureSaved = false
+        item.pulseSaved = false
+        try mutate { state in
+            state.completed.remove(item.id)
+            state.pending.append(item)
+        }
+    }
+
     func discard(ids: Set<String>) throws {
         let pendingIDs = Set(state.pending.map(\.id)).intersection(ids)
         guard !pendingIDs.isEmpty else { return }

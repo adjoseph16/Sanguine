@@ -111,4 +111,25 @@ final class ImportJournalTests: XCTestCase {
         XCTAssertEqual(journal.state.pending, [first, second])
         XCTAssertTrue(journal.state.completed.isEmpty)
     }
+
+    func testExplicitRetryRequeuesValuesBeforeSavingAndPreservesPendingProgress() throws {
+        let location = directory()
+        let journal = try ImportJournal(directory: location)
+        var item = reading()
+        try journal.enqueue(item)
+        item.bloodPressureSaved = true
+        item.pulseSaved = true
+        try journal.update(item)
+        try journal.retry(item)
+        let reopened = try ImportJournal(directory: location)
+        XCTAssertEqual(reopened.state.pending.count, 1)
+        XCTAssertFalse(reopened.state.pending[0].bloodPressureSaved)
+        XCTAssertFalse(reopened.state.pending[0].pulseSaved)
+        XCTAssertFalse(reopened.state.completed.contains(item.id))
+        var partial = reopened.state.pending[0]
+        partial.bloodPressureSaved = true
+        try reopened.update(partial)
+        try reopened.retry(item)
+        XCTAssertEqual(reopened.state.pending, [partial])
+    }
 }

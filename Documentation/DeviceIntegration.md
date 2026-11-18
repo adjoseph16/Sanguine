@@ -32,7 +32,13 @@ The manufacturer describes up to 30 temporarily stored records and automatic tra
 
 Request write access to bloodPressureSystolic and bloodPressureDiastolic, with heartRate only when pulse saving is enabled. Read access is an empty set. Store blood pressure as a correlation containing the two quantities, with pulse as a separate sample. Use stable per-component sync identifiers and sync version 1, including on the two correlation children.
 
+Attach the same cuff `HKDevice` to the correlation and both contained quantities. Real-store testing reproduced accepted-but-missing writes when only the quantities carried the device, and confirmed stored records when the containing correlation also carried it. Sample construction tests alone did not expose this failure.
+
+Before writing, check whether this app already has the matching stored reading. After a write, verify the correlation, its timestamp and values, and both actual quantity records by their UUIDs. Verification predicates explicitly restrict results to Sanguine's own source; no Health read authorization is requested. Allow short visibility retries and one bounded write retry with the same sync identifiers. An unverified save throws and leaves the values in the protected local queue. Do the equivalent verification for optional pulse.
+
 Save blood pressure before optional pulse. Persist progress after each confirmed save. Pulse permission denial must not prevent blood pressure transfer. A crash between a Health save and a local acknowledgement retries with the same Health sync identifier. Health handles matching identifiers and versions without creating a new imported reading.
+
+The latest in-memory reading has a Check and retry Health save action. This explicitly requeues its values on disk before retrying and verifies existing records before writing again. It does not create a permanent reading history or recover values already removed before an app restart.
 
 ## Local data
 
