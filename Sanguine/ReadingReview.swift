@@ -30,7 +30,9 @@ struct ReadingReview: View {
                     Text("Received \(reading.receivedAt.formatted(date: .abbreviated, time: .shortened))").font(.footnote)
                 }
                 if !reading.measurement.warnings.isEmpty {
-                    Section("Reported by cuff") { ForEach(reading.measurement.warnings, id: \.self) { Text($0) } }
+                    Section("Reported by cuff") {
+                        ForEach(reading.measurement.warnings, id: \.self) { CuffWarningView(warning: $0) }
+                    }
                 }
                 Section {
                     Button("Remove waiting reading", role: .destructive) { confirmRemoval = true }.disabled(model.isSaving)

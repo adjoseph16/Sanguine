@@ -1,6 +1,7 @@
 import Foundation
 
 struct BloodPressureMeasurement: Codable, Equatable {
+    static let irregularPulseWarning = "Cuff reported an irregular pulse"
     let systolic: Double
     let diastolic: Double
     let meanArterialPressure: Double?
@@ -14,7 +15,7 @@ struct BloodPressureMeasurement: Codable, Equatable {
         var result: [String] = []
         if status & 1 != 0 { result.append("Cuff reported movement") }
         if status & 2 != 0 { result.append("Cuff reported a loose fit") }
-        if status & 4 != 0 { result.append("Cuff reported an irregular pulse") }
+        if status & 4 != 0 { result.append(Self.irregularPulseWarning) }
         if status & 0x18 != 0 { result.append("Cuff reported pulse outside its range") }
         if status & 0x20 != 0 { result.append("Cuff reported an improper measurement position") }
         return result

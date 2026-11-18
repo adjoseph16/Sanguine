@@ -87,7 +87,7 @@ struct ContentView: View {
                         .font(.subheadline).disabled(model.isSaving || item.date == nil || model.storageError != nil)
                 }
                 ForEach(item.measurement.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.secondary)
+                    CuffWarningView(warning: warning).font(.footnote)
                 }
             } else {
                 Text("Ready when you are.").font(.title2.weight(.semibold)).padding(.top, 8)
