@@ -8,7 +8,11 @@ A small, private iPhone bridge from an A&D Medical UA-651BLE blood pressure cuff
 
 Pair directly with the cuff, receive completed readings with Sanguine open, and write paired systolic/diastolic measurements plus optional pulse to Apple Health. No manufacturer's app or account is required by this app. The user has verified direct reception and Apple Health saving with their purchased cuff.
 
-Health is the permanent reading history. Sanguine keeps unsaved readings in a protected local retry queue and removes their values after successful transfer. Small import fingerprints prevent replayed cuff records from being imported repeatedly. No Health read permission is requested.
+Apple Health holds your saved history. Sanguine stores readings awaiting review or transfer in a file-protected queue on this iPhone, excluded from backups. They remain until all requested Health saves finish or you remove them; there is no automatic expiry. After pairing repair, the queue may contain someone else's cuff readings, so unseen readings wait for explicit ownership review before any Health save.
+
+Once a reading leaves the queue, its stored values are removed. Identifiers that help prevent duplicate imports, cuff preferences and recovery status remain locally. The latest reading stays in memory for display until another arrives or Sanguine restarts, even after saving or removal. Removing a waiting reading doesn't delete Apple Health records or clear the cuff's memory.
+
+Sanguine doesn't upload readings to its developer or the cuff manufacturer and requests no Health read permission. It checks only its own saved Health records to confirm transfer. Apple Health sharing, iCloud sync and backups follow your iOS settings.
 
 ## Development
 
@@ -22,4 +26,4 @@ The UA-651BLE remembers one paired phone. On a confirmed replaced pairing, Sangu
 
 ## Scope
 
-Foreground sync only. Measurements start using the cuff's physical START button. No remote inflation control, manufacturer cloud connection, clinical classification, manual measurement entry, or duplicated long-term history.
+Foreground sync only. Measurements start using the cuff's physical START button. No remote inflation control, manufacturer cloud connection, clinical classification, or manual measurement entry. Saved history lives in Apple Health; Sanguine holds readings awaiting review or transfer and the latest reading for display during the current session.

@@ -7,7 +7,7 @@ struct RecoveryReviewCard: View {
     var body: some View {
         Card {
             Label("Review after reconnecting", systemImage: "person.crop.circle.badge.questionmark").font(.headline)
-            Text("New cuff readings are held for review because its pairing changed. Stored readings may belong to someone else. In Waiting to save, save only your own readings and remove the others.")
+            Text("New cuff readings are stored on this iPhone for review because its pairing changed. They may belong to someone else and won't be saved to Apple Health until you confirm them. In Waiting to save, save only your own readings and remove the others.")
                 .font(.subheadline)
             Text("Keep Sanguine open until the cuff finishes sending its stored readings. After this one-time review, automatic saving resumes. Older or undated readings arriving later will still need review.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -39,7 +39,7 @@ struct PairingRecoveryView: View {
                     Section("Cuff pairing needs repair") {
                         Text(issue.explanation)
                         Text("Keep the other phone's cuff app closed while reconnecting here.")
-                        Text("New readings will wait for your review before saving to Apple Health. The cuff may send readings taken by someone else.")
+                        Text("New readings will be stored on this iPhone for review before any Health save. The cuff may send someone else's readings. Save only your own and remove the others. Unsaved readings stay here.")
                     }
                     if !issue.canPairAgain {
                         Section("1. Remove the old pairing") {
@@ -99,7 +99,7 @@ struct PairingRecoveryView: View {
                 } else {
                     Section("Connection repaired") {
                         Label("Your cuff is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text("Keep Sanguine open while the cuff sends its stored readings. Review Waiting to save and save only your own readings. Then finish the one-time review to resume automatic saving.")
+                        Text("Keep Sanguine open while the cuff sends its stored readings. Sanguine stores them on this iPhone for review. In Waiting to save, save only your own readings and remove the others. Then finish the one-time review to resume automatic saving.")
                         Button("Review readings") { dismiss() }
                     }
                 }

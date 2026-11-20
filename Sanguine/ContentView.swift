@@ -55,7 +55,7 @@ struct ContentView: View {
                     removalIDs = []
                 }.disabled(model.isSaving)
             } message: {
-                Text("Unsaved data for these readings will be removed from Sanguine. Anything already saved to Apple Health will remain.")
+                Text("These readings will be removed from Waiting to save. Apple Health records and cuff memory will remain. The latest reading may stay visible until another arrives or Sanguine restarts.")
             }
             .onChange(of: model.pending.map(\.id)) { _, ids in
                 selectedIDs.formIntersection(ids)
@@ -90,11 +90,13 @@ struct ContentView: View {
                 ForEach(item.measurement.warnings, id: \.self) { warning in
                     CuffWarningView(warning: warning).font(.footnote)
                 }
+                Text("This reading stays visible until another arrives or Sanguine restarts, even after saving or removing it from Waiting to save.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("Ready when you are.").font(.title2.weight(.semibold)).padding(.top, 8)
-                Text("Connect your cuff, then take a measurement. Your reading will appear here and save to Apple Health when you allow access.")
+                Text("Connect your cuff, then take a measurement. Readings save to Apple Health with your permission. Any reading that needs review waits for you first.")
                     .foregroundStyle(.secondary).font(.subheadline)
-                Text("Saved readings live in Apple Health. This screen shows only the latest reading received while Sanguine is open.")
+                Text("Apple Health keeps your saved history. Readings awaiting review or transfer stay in protected storage on this iPhone until saved or removed.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -138,7 +140,7 @@ struct ContentView: View {
                     selectedIDs = []
                 }.font(.subheadline).disabled(model.isSaving)
             }
-            Text("These readings stay on this iPhone until saved or removed. Tap a reading to check its time or remove it.")
+            Text("These readings stay in protected storage on this iPhone until all requested Health saves finish or you remove them. Readings marked for review won't save until you confirm them. Tap to review or remove, or use Select to remove several.")
                 .font(.footnote).foregroundStyle(.secondary)
             if selectingReadings {
                 HStack {

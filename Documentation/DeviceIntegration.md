@@ -40,7 +40,7 @@ AccessorySetupKit does not run in Simulator. iOS 17 retains the existing CoreBlu
 
 Before any subsequent connection, persist an ownership review gate in the protected import journal. Every unseen reading received during recovery is held, including a fresh reading, because the standard packet doesn't identify stored versus live data or its owner. Record replacement peripheral UUIDs before connecting. Health access prompts, retry saves, relaunches and app-level Forget cannot bypass this gate. Existing fingerprints continue suppressing previously handled packets for the same UUID; a changed UUID may require the user to recognize a previously imported reading during review.
 
-The user must explicitly save a held reading to their own Apple Health (confirming its time) or remove it. Once repair succeeds and all held readings have been reviewed or removed, Finish review and resume automatic saving ends this one-time gate. Older, undated, or future-dated packets from an affected UUID still require ownership review afterward. Keep the app open until the cuff finishes sending history before finishing review. Pending values remain protected on disk; after import or removal only fingerprints and minimal recovery state remain.
+The user must explicitly save a held reading to their own Apple Health (confirming its time) or remove it. Once repair succeeds and all held readings have been reviewed or removed, Finish review and resume automatic saving ends this one-time gate. Older, undated, or future-dated packets from an affected UUID still require ownership review afterward. Keep the app open until the cuff finishes sending history before finishing review. Pending values remain protected on disk; after import or removal the stored queue retains identifiers and recovery state. The latest reading can still be displayed from memory, as described below.
 
 ## Health contract
 
@@ -56,8 +56,12 @@ The latest in-memory reading has a Check and retry Health save action. This expl
 
 ## Local data
 
-Keep pending readings in an atomic, complete-file-protected Application Support journal excluded from backup. Save the journal before attempting Health transfer. Completed readings leave only a fingerprint to suppress cuff replay; their numeric values are removed. Do not overwrite an unreadable journal with a fresh empty queue.
+Keep pending readings in an atomic, complete-file-protected Application Support journal excluded from backup. Save the journal before attempting Health transfer. Readings awaiting ownership/date review or Health transfer have no automatic expiry: they stay in the queue until all requested saves complete or the user removes them. After a reading leaves the queue, its numeric values are removed from that queue and its identifier remains to help suppress cuff replay. Cuff preferences and recovery state also persist locally. Do not overwrite an unreadable journal with a fresh empty queue.
 
 With a usable device timestamp, the fingerprint hashes peripheral UUID and raw packet. Without a usable timestamp, assign an independent identifier and require date confirmation: equal pressure values alone cannot safely distinguish a replay from a new measurement. Reinstalling the app removes this local replay history. The app cannot identify readings imported by another app.
+
+The latest reading remains in AppModel memory for display and explicit retry until replaced or the app process restarts, even after its queue entry is completed or removed. Removing a waiting entry doesn't clear this in-memory display, delete Health samples, or clear the cuff's memory. File protection and backup exclusion apply to the reading queue; don't imply that every preference or OS-managed Health record is excluded from backups.
+
+Privacy communication should describe local receipt and storage separately from off-device collection. The app makes no uploads or analytics requests. Its empty collected-data declaration reflects on-device processing; Apple describes [data processed only on device](https://developer.apple.com/app-store/app-privacy-details/) as outside App Store data collection. Health's sharing, iCloud sync and backups remain under the user's iOS settings. No Health read authorization is requested, but own-source queries verify records written by Sanguine.
 
 No background mode is declared. Keep Sanguine open during synchronization. Do not promise that every LCD warning is transmitted; the manufacturer describes the irregular heartbeat indicator as LCD only on some revisions.

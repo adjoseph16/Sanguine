@@ -92,7 +92,7 @@ struct PairingHelp: View {
                 }
                 Section("Take a reading") {
                     Text("Use the cuff according to its instruction manual. When Sanguine says Ready, press START on the physical cuff. Keep the app open until the reading arrives.")
-                    Text("Use this cuff only for your own readings when importing to your Apple Health account.")
+                    Text("Import only your own readings into your Apple Health account. The cuff can also send earlier stored readings. After repairing a replaced pairing, Sanguine holds new readings on this iPhone for you to review first.")
                 }
                 Section("If the cuff doesn't appear") {
                     Text("Enter pairing mode again and retry. Close any other cuff app that may be using the connection. On the phone that used the cuff last, close its cuff app too.")
@@ -119,7 +119,7 @@ struct PairingHelp: View {
             .confirmationDialog("Repair this cuff's pairing?", isPresented: $confirmRepair, titleVisibility: .visible) {
                 Button("Start repair") { cuff.startGuidedPairingRepair() }
             } message: {
-                Text("Use this when another phone replaced the pairing or iOS reported it was removed. After reconnecting, new readings will need your review before saving to Apple Health.")
+                Text("Use this when another phone replaced the pairing or iOS reported it was removed. After reconnecting, new readings will be stored on this iPhone for your review. They stay until saved or removed.")
             }
         }
     }

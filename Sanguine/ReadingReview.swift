@@ -19,7 +19,7 @@ struct ReadingReview: View {
                 Section { PressureValues(measurement: reading.measurement) }
                 if reading.needsOwnershipReview {
                     Section("Is this your reading?") {
-                        Text("The cuff's pairing changed. It may send stored readings taken by someone else. Only save this reading if you know it is yours, and check when it was measured. Otherwise, remove it.")
+                        Text("This reading is stored on this iPhone for review. Sanguine won't save it to Apple Health until you confirm it. The cuff may have sent someone else's stored reading after its pairing changed. Only save it if you know it is yours, and check when it was measured. Otherwise, remove it.")
                     }
                 }
                 Section("Measurement time") {
@@ -41,13 +41,13 @@ struct ReadingReview: View {
                 }
                 Section {
                     Button("Remove waiting reading", role: .destructive) { confirmRemoval = true }.disabled(model.isSaving)
-                } footer: { Text("Removing an item here doesn't delete anything already saved to Apple Health.") }
+                } footer: { Text("Removing this reading clears it from Waiting to save. Apple Health records and cuff memory remain. The latest reading may stay visible until another arrives or Sanguine restarts.") }
             }
             .navigationTitle("Waiting reading").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Remove this waiting reading?", isPresented: $confirmRemoval, titleVisibility: .visible) {
                 Button("Remove reading", role: .destructive) { model.discard(id: reading.id); dismiss() }
-            } message: { Text("Unsaved data for this reading will be removed from Sanguine. Existing Health records will remain.") }
+            } message: { Text("This reading will be removed from Waiting to save. Apple Health records and cuff memory will remain. The latest reading may stay visible until another arrives or Sanguine restarts.") }
         }
     }
 }

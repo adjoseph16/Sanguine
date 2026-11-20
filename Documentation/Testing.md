@@ -78,4 +78,11 @@ The first physical deployment reported ASErrorDomain code 100 and terminated bec
 
 Check configuration before constructing ASAccessorySession, including on retry, and report an ordinary setup error for empty or malformed declared arrays. Regression tests cover the exact empty-company-array input, missing required identifiers, and failure reporting without initializing the native session. The built-app test checks the unused key is absent and required filters are valid.
 
-Validation: 75 unit tests passed; the existing Health-store integration test skipped because simulator write permission is unavailable. The iPhone build succeeded, and its generated Info.plist has no company-identifier key and retains the nonempty service/name declarations. Successful native session activation and cuff pairing still require redeployment on the physical iPhone; simulator tests don't establish that result.
+Validation: 75 unit tests passed; the existing Health-store integration test skipped because simulator write permission is unavailable. The iPhone build succeeded, and its generated Info.plist has no company-identifier key and retains the nonempty service/name declarations. The user has since confirmed successful launch on the physical iPhone. The multi-device cuff pairing sequence still needs physical testing; simulator tests don't establish that result.
+
+
+## Privacy language review
+
+Checked the home screen, Settings, pairing and recovery guidance, review/removal dialogs, permission text, privacy manifest and README against the storage and Health-writing code. Copy now explains on-device review storage (including other people's cuff readings), no automatic expiry, retention until all requested saves finish or removal, retained identifiers/preferences/recovery state, and the latest reading remaining in memory after queue removal. It distinguishes local queue removal from Apple Health records and cuff memory, and explains verification of Sanguine's own Health writes without read permission.
+
+The existing two UI tests passed with the updated privacy labels, and the final simulator build succeeded. The README screenshot was refreshed from that UI run. This change updates communication only; storage, review gates, permissions and Bluetooth behavior are unchanged.
