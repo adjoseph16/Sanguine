@@ -49,4 +49,24 @@ Choose an installed simulator name if that device is unavailable. Health sample 
 
 Use Settings → Connection details to inspect in-memory service discovery and subscription events. These events do not include measurement values. Record whether pairing reached End, whether Sanguine reached Ready, and which step failed when reporting a hardware problem.
 
-The user has confirmed initial cuff pairing and reading reception. The new connection recovery and Health save fix still require a physical iPhone/cuff retest; simulator Health-store success does not establish physical BLE behavior or iOS 27.2 behavior.
+The user has confirmed direct cuff pairing, reading reception and Apple Health saving on their iPhone. The new system accessory setup and two-phone pairing repair below still require physical testing.
+
+
+## Pairing recovery checks (November 20)
+
+Validation: the physical-iPhone build succeeded. The simulator suite passed 70 unit tests and 2 UI tests; the existing real Health-store integration test skipped because this simulator lacks blood pressure write authorization. It did not count a mocked save as native Health coverage.
+
+Automated coverage uses an injected setup adapter to verify activation/migration ordering, picker cancellation, failed/successful removal, retained recovery steps after relaunch, external authorization removal, manual Settings removal and setup-session restart, and discovery keys in the built app. Journal and coordinator tests cover ownership holds across Health access and retries, explicit approval of one reading, persistence failures, completed-record deduplication, and resumption with late-history protection. These tests do not operate an actual system accessory picker or delete a physical bond.
+
+On two physical iPhones with the purchased UA-651BLE:
+
+1. Update the first phone. With a previously saved cuff, tap Confirm cuff setup and complete the one-time iOS migration before reconnecting. Cancelling must leave the remembered cuff intact and offer another attempt. Failed system setup must offer Restart iPhone setup; it must not offer an unrestricted Bluetooth scan on iOS 18+.
+2. Confirm an ordinary new measurement still arrives and saves. A sleeping cuff or ordinary timeout must not create the replaced-pairing warning.
+3. Close Sanguine on the first phone, pair the cuff to the second phone and take a measurement. Return to the first phone and reconnect. Record the actual CoreBluetooth error in Connection details. If the cuff reports removed pairing information, repair should open automatically. If only a generic failure appears, use Pairing help → Repair a replaced pairing and confirm.
+4. In repair, cancel Remove old pairing at the iOS prompt. The flow must stay at removal, not claim success, and retain the saved device after relaunch. Then complete removal and verify the old pairing disappears from Bluetooth Settings. iOS owns any confirmation prompt.
+5. Put the cuff in Pr mode and tap Connect cuff. Check that it appears in the system picker. If migration, removal or advertising matching fails, use the displayed Bluetooth Settings steps for removal and retry the system picker for discovery. iOS 17 uses the original scan instead. Report the failing step if the system picker cannot discover the cuff; enabling ASK restricts scans, so unrestricted scanning would need a separate build without the ASK declaration.
+6. After successful re-pairing, keep the app open until the cuff finishes sending its history. Every unseen reading must stay in Waiting to save, including any fresh reading taken before finishing review. Check Health to confirm it hasn't been imported. Retry waiting readings and changing Health access must not import held items.
+7. Tap a held reading. Confirm only your own reading with Save this reading to my Apple Health, checking its measured time; remove other people's readings (bulk removal is available). Finish review must remain disabled until no ownership reviews remain and the pairing is repaired.
+8. Tap Finish review and resume automatic saving. A fresh subsequent measurement should save automatically. A replayed historical or undated reading should require review. Repeat the two-phone handoff, and test a relaunch both before removal and between removal and re-pairing.
+
+Initial cuff reception and Health saving were confirmed by the user before this change. The new AccessorySetupKit migration/removal and two-phone recovery sequence still require the above hardware test.

@@ -7,4 +7,9 @@
     <key>NSHealthShareUsageDescription</key><string>Sanguine does not request permission to read your Health data.</string>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+
+    <key>NSAccessorySetupKitSupports</key><array><string>Bluetooth</string></array>
+    <key>NSAccessorySetupBluetoothCompanyIdentifiers</key><array/>
+    <key>NSAccessorySetupBluetoothNames</key><array><string>UA-651BLE</string></array>
+    <key>NSAccessorySetupBluetoothServices</key><array><string>1810</string></array>
 </dict></plist>

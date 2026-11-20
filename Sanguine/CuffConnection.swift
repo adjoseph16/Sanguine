@@ -28,6 +28,10 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     @Published private(set) var events: [String] = []
     @Published private(set) var rememberedCuff: SavedCuff?
     @Published private(set) var pairingIssue: PairingIssue?
+    @Published private(set) var setupBusy = false
+    @Published private(set) var setupError: String?
+    @Published private(set) var setupActivated = false
+    @Published private(set) var authorizedCuffs: [SavedCuff] = []
     var onMeasurement: ((Data, UUID, String) -> Void)?
     var onPairingIssue: ((PairingIssue) -> Void)?
     var onWillConnect: ((UUID) -> Bool)?
@@ -36,6 +40,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     private let measurementID = CBUUID(string: "2A35")
     private let dateTimeID = CBUUID(string: "2A08")
     private let defaults: UserDefaults
+    private let setup: CuffSetupManaging?
     private var central: CBCentralManager?
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var current: CBPeripheral?
@@ -47,23 +52,54 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     var hasRememberedCuff: Bool { rememberedCuff != nil }
     var isActive: Bool { isScanning || isConnecting || isReady }
+    var usesSystemSetup: Bool { setup != nil }
+    var needsSetupConfirmation: Bool {
+        usesSystemSetup && setupActivated && rememberedCuff.map { saved in
+            !authorizedCuffs.contains(where: { $0.id == saved.id })
+        } == true && pairingIssue?.canPairAgain != true
+    }
+    var canMigrateSavedCuff: Bool { needsSetupConfirmation && central == nil && !setupBusy }
+    var canRemovePairingInApp: Bool {
+        guard usesSystemSetup, setupActivated, let issue = pairingIssue else { return false }
+        return authorizedCuffs.contains { $0.id == issue.deviceID }
+    }
+    // Exposed internally so tests can enforce Apple's migration-before-Bluetooth rule.
+    var hasInitializedBluetooth: Bool { central != nil }
 
-    init(defaults: UserDefaults = .standard) {
+    convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, setup: CuffSetupFactory.make())
+    }
+
+    init(defaults: UserDefaults, setup: CuffSetupManaging?) {
         self.defaults = defaults
+        self.setup = setup
         if let text = defaults.string(forKey: "cuffID"), let id = UUID(uuidString: text) {
             rememberedCuff = SavedCuff(id: id, name: defaults.string(forKey: "cuffName") ?? "Blood pressure cuff", model: defaults.string(forKey: "cuffModel"))
         }
         if let data = defaults.data(forKey: "pairingIssue") { pairingIssue = try? JSONDecoder().decode(PairingIssue.self, from: data) }
         super.init()
+        if let issue = pairingIssue {
+            status = issue.canPairAgain ? "Ready to pair again" : "Cuff pairing needs repair"
+            detail = issue.explanation
+        }
+        setup?.onEvent = { [weak self] event in self?.handleSetup(event) }
+        setup?.activate()
     }
 
     func scan(byName: Bool = false) {
         // Leave time to choose a different cuff without an automatic attempt intervening.
         automaticReconnectPaused = true
-        prepare(.scan(byName))
+        guard pairingIssue?.canPairAgain != false else { return }
+        if usesSystemSetup { showSystemPicker(migrating: needsSetupConfirmation ? rememberedCuff : nil) }
+        else { prepare(.scan(byName)) }
     }
 
     func reconnect() {
+        guard pairingIssue == nil else {
+            if pairingIssue?.canPairAgain == true { scan() }
+            return
+        }
+        if needsSetupConfirmation { confirmCuffSetup(); return }
         automaticReconnectPaused = false
         prepare(.reconnect)
     }
@@ -71,9 +107,12 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     func beginHomeVisit() { automaticReconnectPaused = false }
 
     func reconnectIfIdle() {
-        guard pairingIssue == nil, hasRememberedCuff, !automaticReconnectPaused, !isActive, pendingAction == nil else { return }
+        guard pairingIssue == nil, hasRememberedCuff, !automaticReconnectPaused, !isActive,
+              !setupBusy, !needsSetupConfirmation, pendingAction == nil else { return }
+        if usesSystemSetup && !setupActivated { return }
         // Automatic retries never ask for Bluetooth permission or interrupt an unavailable radio.
-        guard CBManager.authorization == .allowedAlways else { return }
+        let managed = rememberedCuff.map { saved in authorizedCuffs.contains { $0.id == saved.id } } == true
+        guard (usesSystemSetup && managed) || CBManager.authorization == .allowedAlways else { return }
         if let central, central.state != .poweredOn { return }
         prepare(.reconnect)
     }
@@ -84,6 +123,8 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     }
 
     private func prepare(_ action: Action) {
+        // Never initialize CoreBluetooth before an existing cuff's ASK migration.
+        if usesSystemSetup && (!setupActivated || needsSetupConfirmation || setupBusy) { return }
         stop()
         pendingAction = action
         if let central { runPendingAction(central) }
@@ -122,6 +163,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     }
 
     func connect(id: UUID) {
+        guard pairingIssue?.canPairAgain != false else { return }
         guard let central, central.state == .poweredOn, let peripheral = peripherals[id] else { return }
         guard onWillConnect?(id) != false else { return }
         automaticReconnectPaused = false
@@ -162,8 +204,8 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         defaults.removeObject(forKey: "cuffID")
         defaults.removeObject(forKey: "cuffName")
         defaults.removeObject(forKey: "cuffModel")
-        defaults.removeObject(forKey: "pairingIssue")
-        pairingIssue = nil
+        // Forgetting an app preference must not bypass a confirmed pairing repair.
+        if pairingIssue == nil { defaults.removeObject(forKey: "pairingIssue") }
         rememberedCuff = nil
         nearby = []
         peripherals = [:]
@@ -399,15 +441,136 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     func handlePairingFailure(_ error: Error?) -> Bool {
         guard CuffCapabilities.isRemovedPairingError(error), let saved = rememberedCuff,
               CuffCapabilities.hasSingleReceiverPairing(name: saved.name, model: saved.model) else { return false }
+        beginPairingRepair(saved, reportedByCuff: true)
+        return true
+    }
+
+    func startGuidedPairingRepair() {
+        guard let saved = rememberedCuff,
+              CuffCapabilities.hasSingleReceiverPairing(name: saved.name, model: saved.model) else { return }
+        beginPairingRepair(saved, reportedByCuff: false)
+    }
+
+    private func beginPairingRepair(_ saved: SavedCuff, reportedByCuff: Bool) {
         stop()
         automaticReconnectPaused = true
-        let issue = pairingIssue ?? PairingIssue(deviceID: saved.id, deviceName: saved.name, detectedAt: .now)
+        let issue = PairingIssue(deviceID: saved.id, deviceName: saved.name, detectedAt: .now, reportedByCuff: reportedByCuff)
         pairingIssue = issue
         defaults.set(try? JSONEncoder().encode(issue), forKey: "pairingIssue")
         status = "Cuff pairing needs repair"
-        detail = "This cuff no longer recognizes this iPhone's pairing. This model remembers one phone, so pairing it with another phone can cause this."
-        record("Cuff reported removed pairing information; automatic retries paused")
+        detail = issue.explanation
+        record(reportedByCuff ? "Cuff reported removed pairing information; automatic retries paused" : "User started pairing repair; automatic retries paused")
         onPairingIssue?(issue)
-        return true
+    }
+}
+
+
+extension CuffConnection {
+    func confirmCuffSetup() {
+        guard needsSetupConfirmation, !setupBusy else { return }
+        showSystemPicker(migrating: rememberedCuff)
+    }
+
+    func restartSetup() {
+        guard let setup, !setupBusy else { return }
+        stop()
+        setupActivated = false
+        setupError = nil
+        status = "Starting iPhone cuff setup"
+        detail = "Wait for iPhone accessory setup, then connect your cuff again."
+        setup.activate()
+    }
+
+    private func showSystemPicker(migrating cuff: SavedCuff?) {
+        guard let setup, setupActivated, !setupBusy else { return }
+        guard cuff == nil || central == nil else {
+            setupError = "Close and reopen Sanguine to confirm existing cuff setup."
+            return
+        }
+        stop()
+        setupError = nil
+        setupBusy = true
+        setup.showPicker(migrating: cuff)
+    }
+
+    private func handleSetup(_ event: CuffSetupEvent) {
+        switch event {
+        case .activated(let cuffs):
+            authorizedCuffs = cuffs
+            setupActivated = true
+            if needsSetupConfirmation && pairingIssue == nil {
+                status = "Confirm cuff setup"
+                detail = "One quick confirmation lets iOS manage this cuff and helps repair its pairing if it changes."
+            }
+        case .changed(let cuffs):
+            let savedWasAuthorized = rememberedCuff.map { saved in authorizedCuffs.contains { $0.id == saved.id } } == true
+            authorizedCuffs = cuffs
+            if savedWasAuthorized, pairingIssue == nil, let saved = rememberedCuff,
+               !cuffs.contains(where: { $0.id == saved.id }) {
+                forget()
+                detail = "The cuff is no longer authorized for Sanguine in iOS accessory setup. Connect it again when you're ready."
+            }
+        case .selected(let cuff):
+            if !authorizedCuffs.contains(where: { $0.id == cuff.id }) { authorizedCuffs.append(cuff) }
+            setupBusy = false
+            setupError = nil
+            rememberedCuff = cuff
+            defaults.set(cuff.id.uuidString, forKey: "cuffID")
+            defaults.set(cuff.name, forKey: "cuffName")
+            defaults.set(cuff.model, forKey: "cuffModel")
+            // A migration can authorize a stale bond. Keep a confirmed issue paused
+            // until the recovery flow has actually removed that old bond.
+            if pairingIssue?.canPairAgain == false { return }
+            prepare(.reconnect)
+        case .dismissed:
+            setupBusy = false
+        case .failed(let message):
+            setupBusy = false
+            setupError = message
+            record("System cuff setup did not complete")
+        case .invalidated(let message):
+            setupBusy = false
+            setupActivated = false
+            setupError = message
+            stop()
+        }
+    }
+
+    func removePairingForRecovery() async {
+        guard let setup, canRemovePairingInApp, !setupBusy, let issue = pairingIssue else { return }
+        releaseBluetooth()
+        setupBusy = true
+        setupError = nil
+        defer { setupBusy = false }
+        do {
+            try await setup.remove(id: issue.deviceID)
+            markOldPairingRemoved()
+        } catch {
+            setupError = "The old pairing wasn't removed. \(error.localizedDescription) You can retry or use Bluetooth Settings below."
+        }
+    }
+
+    func confirmManualPairingRemoval() {
+        guard pairingIssue != nil, !setupBusy else { return }
+        releaseBluetooth()
+        markOldPairingRemoved()
+    }
+
+    private func releaseBluetooth() {
+        stop()
+        central?.delegate = nil
+        central = nil
+        peripherals = [:]
+        nearby = []
+    }
+
+    private func markOldPairingRemoved() {
+        guard var issue = pairingIssue else { return }
+        issue.oldPairingRemoved = true
+        pairingIssue = issue
+        defaults.set(try? JSONEncoder().encode(issue), forKey: "pairingIssue")
+        status = "Ready to pair again"
+        detail = "Hold START on the cuff until Pr appears, release, then connect it again."
+        record("Old pairing removal confirmed; ready for fresh setup")
     }
 }

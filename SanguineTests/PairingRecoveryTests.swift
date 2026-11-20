@@ -32,6 +32,36 @@ final class PairingRecoveryTests: XCTestCase {
         XCTAssertFalse(CuffConnection(defaults: other).handlePairingFailure(lostPairing))
     }
 
+    func testUserConfirmedRepairAlsoHoldsUnseenReadings() async throws {
+        let journal = try journal()
+        let health = RecoveryHealthWriter()
+        let model = AppModel(health: health, journal: journal, defaults: defaults())
+        model.cuff.startGuidedPairingRepair()
+        XCTAssertEqual(model.cuff.pairingIssue?.reportedByCuff, false)
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        XCTAssertTrue(health.saved.isEmpty)
+        XCTAssertTrue(model.pending[0].needsOwnershipReview)
+    }
+
+    func testAfterFinishingReviewOnlyFreshDatedReadingsAutomaticallySave() async throws {
+        let journal = try journal()
+        let now = Date()
+        try journal.beginPairingReview(deviceID: "cuff", at: now.addingTimeInterval(-3600))
+        try journal.finishPairingReview(at: now.addingTimeInterval(-60))
+        let health = RecoveryHealthWriter()
+        let model = AppModel(health: health, journal: journal, defaults: defaults())
+        let freshPacket = Data([6, 121, 0, 81, 0, 94, 0]) + BloodPressureDecoder.clockValue(at: now) + Data([66, 0])
+        model.receive(packet(), deviceID: "cuff", deviceName: "UA-651BLE")
+        model.receive(Data([0, 122, 0, 82, 0, 94, 0]), deviceID: "cuff", deviceName: "UA-651BLE")
+        model.receive(freshPacket, deviceID: "cuff", deviceName: "UA-651BLE")
+        await model.saveWaiting()
+        XCTAssertEqual(health.saved.count, 1)
+        XCTAssertEqual(model.pending.count, 2)
+        XCTAssertTrue(model.pending.allSatisfy(\.needsOwnershipReview))
+        XCTAssertFalse(model.recoveryReviewActive)
+    }
+
     func testWrappedPairingErrorIsRecognizedButUnrelatedCodesAreNot() {
         XCTAssertTrue(CuffCapabilities.isRemovedPairingError(NSError(domain: "wrapper", code: 0, userInfo: [NSUnderlyingErrorKey: lostPairing])))
         XCTAssertFalse(CuffCapabilities.isRemovedPairingError(NSError(domain: "unrelated", code: lostPairing.code)))

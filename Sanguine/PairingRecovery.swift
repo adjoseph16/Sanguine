@@ -5,6 +5,15 @@ struct PairingIssue: Codable, Equatable, Identifiable {
     let deviceID: UUID
     let deviceName: String
     let detectedAt: Date
+    var oldPairingRemoved: Bool?
+    var reportedByCuff: Bool?
+    var explanation: String {
+        if reportedByCuff == false {
+            return "You started repair for this cuff's pairing. The UA-651BLE remembers one phone; pairing it with another phone can replace its previous pairing."
+        }
+        return "This cuff reported that it no longer recognizes this iPhone's pairing. The UA-651BLE remembers one phone; pairing it with another phone can cause this."
+    }
+    var canPairAgain: Bool { oldPairingRemoved == true }
     var id: UUID { deviceID }
 }
 

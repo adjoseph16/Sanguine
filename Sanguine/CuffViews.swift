@@ -4,7 +4,8 @@ struct CuffCard: View {
     @ObservedObject var cuff: CuffConnection
     let canReceive: Bool
     let autoReconnectEnabled: Bool
-    @State private var showPairing = false
+    private enum Sheet: String, Identifiable { case help, repair; var id: String { rawValue } }
+    @State private var sheet: Sheet?
     var body: some View {
         Card {
             HStack {
@@ -31,7 +32,15 @@ struct CuffCard: View {
                     }
                 }.buttonStyle(.bordered).disabled(!canReceive || cuff.isConnecting || cuff.isReady)
             }
-            if cuff.isActive {
+            if cuff.pairingIssue != nil {
+                Button("Repair cuff connection") { sheet = .repair }
+                    .buttonStyle(.borderedProminent).disabled(!canReceive)
+            } else if cuff.needsSetupConfirmation {
+                Button("Confirm cuff setup") { cuff.confirmCuffSetup() }
+                    .buttonStyle(.borderedProminent).disabled(!canReceive || cuff.setupBusy)
+                Text("Your saved cuff needs a one-time iOS confirmation before reconnecting.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if cuff.isActive {
                 Button(cuff.isScanning ? "Stop looking" : "Disconnect") { cuff.disconnectForNow() }.buttonStyle(.bordered)
             } else {
                 if cuff.hasRememberedCuff {
@@ -39,14 +48,30 @@ struct CuffCard: View {
                 }
                 Button(cuff.hasRememberedCuff ? "Scan for a cuff" : "Connect a cuff") { cuff.scan() }
                     .buttonStyle(.bordered).disabled(!canReceive)
-                Button("Find by name") { cuff.scan(byName: true) }.font(.footnote).disabled(!canReceive)
+                if !cuff.usesSystemSetup {
+                    Button("Find by name") { cuff.scan(byName: true) }.font(.footnote).disabled(!canReceive)
+                }
             }
-            Button("Pairing help") { showPairing = true }.font(.footnote)
+            if cuff.setupBusy { Label("Follow the iPhone setup prompt", systemImage: "iphone").font(.footnote) }
+            if let error = cuff.setupError {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+                if cuff.usesSystemSetup { Button("Restart iPhone setup") { cuff.restartSetup() }.font(.footnote) }
+            }
+            Button("Pairing help") { sheet = .help }.font(.footnote)
             Text("A&D Medical UA-651BLE · Keep this app open to sync.").font(.footnote).foregroundStyle(.secondary)
         }
-        .sheet(isPresented: $showPairing) { PairingHelp() }
-        .task(id: autoReconnectEnabled && canReceive && !showPairing) {
-            guard autoReconnectEnabled, canReceive, !showPairing else { return }
+        .disabled(cuff.setupBusy)
+        .sheet(item: $sheet) { choice in
+            switch choice {
+            case .help: PairingHelp(cuff: cuff)
+            case .repair: PairingRecoveryView(cuff: cuff, canReceive: canReceive)
+            }
+        }
+        .onChange(of: cuff.pairingIssue?.id, initial: true) { _, issue in
+            if issue != nil { sheet = .repair }
+        }
+        .task(id: autoReconnectEnabled && canReceive && sheet == nil && !cuff.setupBusy) {
+            guard autoReconnectEnabled, canReceive, sheet == nil, !cuff.setupBusy else { return }
             cuff.beginHomeVisit()
             await HomeReconnectLoop.run { cuff.reconnectIfIdle() }
         }
@@ -54,7 +79,9 @@ struct CuffCard: View {
 }
 
 struct PairingHelp: View {
+    @ObservedObject var cuff: CuffConnection
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmRepair = false
     var body: some View {
         NavigationStack {
             List {
@@ -68,13 +95,32 @@ struct PairingHelp: View {
                     Text("Use this cuff only for your own readings when importing to your Apple Health account.")
                 }
                 Section("If the cuff doesn't appear") {
-                    Text("Try Find by name after entering pairing mode again. Close any other cuff app that may be using the connection.")
+                    Text("Enter pairing mode again and retry. Close any other cuff app that may be using the connection. On the phone that used the cuff last, close its cuff app too.")
                     Text("If pairing fails or the cuff displays Err 10, the manufacturer recommends removing and reinserting its batteries and trying again.")
                     Text("If iOS remembers an old pairing that no longer works, forget the cuff in iPhone Bluetooth Settings, then pair again here.")
+                }
+                Section("Another phone used this cuff") {
+                    Text("The UA-651BLE remembers one paired phone. Pairing it with another phone can replace its previous pairing. Sanguine will guide you through repair when the cuff reports this problem.")
+                    if cuff.pairingIssue == nil, let saved = cuff.rememberedCuff,
+                       CuffCapabilities.hasSingleReceiverPairing(name: saved.name, model: saved.model) {
+                        Text("If another phone replaced the pairing but Sanguine only shows a timeout, you can start the same repair here.")
+                        Button("Repair a replaced pairing") { confirmRepair = true }
+                    }
+                }
+                if cuff.usesSystemSetup {
+                    Section("If iPhone setup won't complete") {
+                        Text("Enter Pr mode again and retry. For a replaced pairing, start repair above; you can remove the old pairing in Bluetooth Settings if in-app removal fails. This iOS version still requires the iPhone accessory picker when reconnecting.")
+                        Button("Restart iPhone setup") { cuff.restartSetup(); dismiss() }.disabled(cuff.setupBusy)
+                    }
                 }
             }
             .navigationTitle("Connect your cuff").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Repair this cuff's pairing?", isPresented: $confirmRepair, titleVisibility: .visible) {
+                Button("Start repair") { cuff.startGuidedPairingRepair() }
+            } message: {
+                Text("Use this when another phone replaced the pairing or iOS reported it was removed. After reconnecting, new readings will need your review before saving to Apple Health.")
+            }
         }
     }
 }
