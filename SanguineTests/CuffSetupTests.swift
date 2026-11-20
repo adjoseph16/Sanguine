@@ -168,7 +168,9 @@ final class CuffSetupTests: XCTestCase {
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupKitSupports") as? [String], ["Bluetooth"])
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupBluetoothNames") as? [String], ["UA-651BLE"])
         XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupBluetoothServices") as? [String], ["1810"])
-        XCTAssertNotNil(Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupBluetoothCompanyIdentifiers"))
+        // No company filter is used. Declaring it as [] crashes native activation.
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSAccessorySetupBluetoothCompanyIdentifiers"))
+        XCTAssertNil(CuffSetupConfiguration.validationError(in: Bundle.main.infoDictionary ?? [:]))
     }
 }
 

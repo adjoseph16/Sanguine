@@ -70,3 +70,12 @@ On two physical iPhones with the purchased UA-651BLE:
 8. Tap Finish review and resume automatic saving. A fresh subsequent measurement should save automatically. A replayed historical or undated reading should require review. Repeat the two-phone handoff, and test a relaunch both before removal and between removal and re-pairing.
 
 Initial cuff reception and Health saving were confirmed by the user before this change. The new AccessorySetupKit migration/removal and two-phone recovery sequence still require the above hardware test.
+
+
+## Accessory setup activation crash correction
+
+The first physical deployment reported ASErrorDomain code 100 and terminated because NSAccessorySetupBluetoothCompanyIdentifiers was present as an empty array. Remove that unused key; discovery uses service 1810 and the UA-651BLE name. The simulator's setup mock did not expose this framework validation, and the old built-plist test checked presence instead of valid contents.
+
+Check configuration before constructing ASAccessorySession, including on retry, and report an ordinary setup error for empty or malformed declared arrays. Regression tests cover the exact empty-company-array input, missing required identifiers, and failure reporting without initializing the native session. The built-app test checks the unused key is absent and required filters are valid.
+
+Validation: 75 unit tests passed; the existing Health-store integration test skipped because simulator write permission is unavailable. The iPhone build succeeded, and its generated Info.plist has no company-identifier key and retains the nonempty service/name declarations. Successful native session activation and cuff pairing still require redeployment on the physical iPhone; simulator tests don't establish that result.

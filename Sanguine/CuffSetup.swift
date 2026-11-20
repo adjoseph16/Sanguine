@@ -37,29 +37,36 @@ enum CuffSetupFactory {
 @MainActor
 final class SystemCuffSetup: CuffSetupManaging {
     var onEvent: ((CuffSetupEvent) -> Void)?
-    private var session = ASAccessorySession()
-    private var started = false
+    private var session: ASAccessorySession?
+    private let information: [String: Any]
     private var selected: SavedCuff?
     private var migrationID: UUID?
     private var pickerFailed = false
 
-    deinit { session.invalidate() }
+    init(information: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
+        self.information = information
+    }
+
+    deinit { session?.invalidate() }
 
     private var accessories: [SavedCuff] {
-        session.accessories.compactMap { accessory in
+        (session?.accessories ?? []).compactMap { accessory in
             guard accessory.state == .authorized, let id = accessory.bluetoothIdentifier else { return nil }
             return SavedCuff(id: id, name: accessory.displayName, model: "UA-651BLE")
         }
     }
 
     func activate() {
-        if started {
-            let previous = session
-            session = ASAccessorySession()
-            previous.invalidate()
+        // Invalid Info.plist declarations terminate the process inside Apple's
+        // initializer, before an error event can be handled. Check before creating it.
+        if let error = CuffSetupConfiguration.validationError(in: information) {
+            onEvent?(.invalidated(error))
+            return
         }
-        started = true
-        let activeSession = session
+        let previous = session
+        let activeSession = ASAccessorySession()
+        session = activeSession
+        previous?.invalidate()
         activeSession.activate(on: .main) { [weak self, weak activeSession] event in
             // The session is explicitly bound to the main queue. Ignore callbacks
             // from a replaced session, including its invalidation event.
@@ -101,10 +108,14 @@ final class SystemCuffSetup: CuffSetupManaging {
         selected = nil
         migrationID = cuff?.id
         pickerFailed = false
+        guard let session else {
+            onEvent?(.failed("iPhone cuff setup is not active. Restart iPhone setup and try again."))
+            return
+        }
         let descriptor = ASDiscoveryDescriptor()
         descriptor.supportedOptions = [.bluetoothPairingLE]
-        descriptor.bluetoothServiceUUID = CBUUID(string: "1810")
-        descriptor.bluetoothNameSubstring = "UA-651BLE"
+        descriptor.bluetoothServiceUUID = CBUUID(string: CuffSetupConfiguration.serviceUUID)
+        descriptor.bluetoothNameSubstring = CuffSetupConfiguration.nameSubstring
         // Native vector symbol; no photos, network access or external assets needed.
         let image = UIImage(systemName: "heart.text.clipboard") ?? UIImage()
         let item: ASPickerDisplayItem
@@ -126,7 +137,7 @@ final class SystemCuffSetup: CuffSetupManaging {
     }
 
     func remove(id: UUID) async throws {
-        guard let accessory = session.accessories.first(where: { $0.bluetoothIdentifier == id }) else {
+        guard let session, let accessory = session.accessories.first(where: { $0.bluetoothIdentifier == id }) else {
             throw CuffSetupError.notManaged
         }
         // iOS owns the confirmation UI. A cancelled/failed operation is not a reset.
