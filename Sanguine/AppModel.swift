@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var latestStatus = ""
     @Published private(set) var importErrors: [String: String] = [:]
     @Published private(set) var storageError: String?
+    @Published private(set) var recoveryReviewActive = false
     @Published var message: String?
     @Published private(set) var isSaving = false
     @Published private(set) var isRequestingAccess = false
@@ -22,7 +23,8 @@ final class AppModel: ObservableObject {
         didSet { defaults.set(includePulse, forKey: "includePulse") }
     }
 
-    var canReceive: Bool { journal != nil && memoryOnly.isEmpty }
+    var canReceive: Bool { journal != nil && memoryOnly.isEmpty && storageError == nil }
+    var ownershipReviewCount: Int { pending.filter(\.needsOwnershipReview).count }
     var healthAvailable: Bool { health.available }
 
     init(health: HealthWriting? = nil, journal: ImportJournal? = nil, defaults: UserDefaults = .standard) {
@@ -33,6 +35,7 @@ final class AppModel: ObservableObject {
         do {
             self.journal = try journal ?? ImportJournal()
             pending = self.journal?.state.pending ?? []
+            recoveryReviewActive = self.journal?.state.pairingReview?.active == true
         } catch {
             storageError = "The local retry queue could not be opened. Existing data was left intact. \(error.localizedDescription)"
         }
@@ -40,6 +43,13 @@ final class AppModel: ObservableObject {
         cuff.onMeasurement = { [weak self] data, id, name in
             self?.receive(data, deviceID: id.uuidString, deviceName: name)
         }
+        cuff.onPairingIssue = { [weak self] issue in self?.recordPairingIssue(issue) }
+        cuff.onWillConnect = { [weak self] id in
+            guard let self, self.canReceive, let journal = self.journal else { return false }
+            do { try journal.registerRecoveryDevice(id.uuidString); return true }
+            catch { self.storageError = "Could not protect readings during cuff recovery. \(error.localizedDescription)"; return false }
+        }
+        if let issue = cuff.pairingIssue { recordPairingIssue(issue) }
     }
 
     func refreshPermissions() {
@@ -64,8 +74,11 @@ final class AppModel: ObservableObject {
     func receive(_ data: Data, deviceID: String, deviceName: String, receivedAt: Date = .now) {
         do {
             let measurement = try BloodPressureDecoder.decode(data)
-            let item = PendingReading(measurement: measurement, payload: data, deviceID: deviceID,
+            var item = PendingReading(measurement: measurement, payload: data, deviceID: deviceID,
                 deviceName: deviceName, includePulse: includePulse, receivedAt: receivedAt)
+            if journal?.state.pairingReview?.requiresReview(item) == true || cuff.pairingIssue != nil {
+                item.ownershipReviewRequired = true
+            }
             latest = item
             guard let journal else {
                 keepInMemory(item)
@@ -77,7 +90,7 @@ final class AppModel: ObservableObject {
                     return
                 }
                 pending = journal.state.pending
-                latestStatus = item.date == nil ? "Confirm measurement time" : "Waiting to save to Apple Health"
+                latestStatus = item.needsOwnershipReview ? "Review whose reading this is" : (item.date == nil ? "Confirm measurement time" : "Waiting to save to Apple Health")
                 Task { await saveWaiting() }
             } catch { keepInMemory(item) }
         } catch { message = error.localizedDescription }
@@ -95,9 +108,11 @@ final class AppModel: ObservableObject {
             if journal == nil { journal = try ImportJournal() }
             guard let journal else { return }
             for item in memoryOnly { try journal.enqueue(item) }
+            if let issue = cuff.pairingIssue { try ensurePairingReview(issue, journal: journal) }
             memoryOnly = []
             storageError = nil
             pending = journal.state.pending
+            recoveryReviewActive = journal.state.pairingReview?.active == true
             await saveWaiting()
         } catch { storageError = "Local storage is still unavailable. \(error.localizedDescription)" }
     }
@@ -106,6 +121,7 @@ final class AppModel: ObservableObject {
         guard !isSaving, let journal, var item = journal.state.pending.first(where: { $0.id == id }),
               !item.bloodPressureSaved else { return }
         item.date = date
+        item.ownershipReviewRequired = false
         do {
             try journal.update(item)
             pending = journal.state.pending
@@ -135,7 +151,7 @@ final class AppModel: ObservableObject {
         defer { isSaving = false; refreshPermissions() }
         var attempted: Set<String> = []
         // Read the current queue after every await so readings arriving mid-save are included.
-        while var item = journal.state.pending.first(where: { $0.date != nil && !attempted.contains($0.id) }) {
+        while var item = journal.state.pending.first(where: { $0.date != nil && !$0.needsOwnershipReview && !attempted.contains($0.id) }) {
             attempted.insert(item.id)
             do {
                 if !item.bloodPressureSaved {
@@ -172,8 +188,34 @@ final class AppModel: ObservableObject {
             // identifiers make a repeat of a real saved record idempotent.
             try journal.retry(latest)
             pending = journal.state.pending
-            latestStatus = "Checking Apple Health save"
+            latestStatus = latest.needsOwnershipReview ? "Review whose reading this is" : "Checking Apple Health save"
             await saveWaiting()
         } catch { message = "Could not queue this reading for another save. \(error.localizedDescription)" }
+    }
+
+    private func ensurePairingReview(_ issue: PairingIssue, journal: ImportJournal) throws {
+        if journal.state.pairingReview?.active == true,
+           journal.state.pairingReview?.deviceIDs.contains(issue.deviceID.uuidString) == true { return }
+        try journal.beginPairingReview(deviceID: issue.deviceID.uuidString, at: issue.detectedAt)
+    }
+
+    private func recordPairingIssue(_ issue: PairingIssue) {
+        guard let journal else { return }
+        do {
+            try ensurePairingReview(issue, journal: journal)
+            recoveryReviewActive = true
+        } catch {
+            storageError = "Could not protect readings during cuff recovery. \(error.localizedDescription)"
+            cuff.stop()
+        }
+    }
+
+    func finishRecoveryReview() async {
+        guard !isSaving, cuff.pairingIssue == nil, let journal else { return }
+        do {
+            try journal.finishPairingReview()
+            recoveryReviewActive = false
+            await saveWaiting()
+        } catch { message = error.localizedDescription }
     }
 }

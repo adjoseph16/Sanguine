@@ -17,13 +17,18 @@ struct ReadingReview: View {
         NavigationStack {
             Form {
                 Section { PressureValues(measurement: reading.measurement) }
+                if reading.needsOwnershipReview {
+                    Section("Is this your reading?") {
+                        Text("The cuff's pairing changed. It may send stored readings taken by someone else. Only save this reading if you know it is yours, and check when it was measured. Otherwise, remove it.")
+                    }
+                }
                 Section("Measurement time") {
                     if reading.bloodPressureSaved {
                         Text("Blood pressure is already saved. Its time cannot be changed here.")
                     } else {
                         Text("Check the time on this reading. The cuff may send earlier stored measurements, so the time received isn't always the time measured.")
                         DatePicker("Measured", selection: $date, in: ...Date.now, displayedComponents: [.date, .hourAndMinute])
-                        Button("Confirm time and save") {
+                        Button(reading.needsOwnershipReview ? "Save this reading to my Apple Health" : "Confirm time and save") {
                             Task { await model.confirmDate(id: reading.id, date: date); dismiss() }
                         }.disabled(model.isSaving)
                     }

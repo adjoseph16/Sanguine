@@ -28,6 +28,7 @@ struct ContentView: View {
                     }
                     CuffCard(cuff: model.cuff, canReceive: model.canReceive,
                              autoReconnectEnabled: scenePhase == .active && !showSettings && selectedReading == nil && model.message == nil)
+                    if model.recoveryReviewActive { RecoveryReviewCard(model: model, cuff: model.cuff) }
                     healthCard
                     if !model.pending.isEmpty { waitingCard }
                     Label("No account. No advertising. No data sent to us.", systemImage: "lock.shield")
@@ -165,6 +166,9 @@ struct ContentView: View {
                             if !selectingReadings { Image(systemName: "chevron.right").font(.caption) }
                         }
                         Text(item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Confirm measurement time").font(.footnote)
+                        if item.needsOwnershipReview {
+                            Label("Review whose reading this is", systemImage: "person.crop.circle.badge.questionmark").font(.footnote)
+                        }
                         if let error = model.importErrors[item.id] { Text(error).font(.footnote).foregroundStyle(.secondary) }
                     }.contentShape(Rectangle())
                 }

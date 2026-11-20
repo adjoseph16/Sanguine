@@ -11,6 +11,7 @@ struct NearbyCuff: Identifiable {
 struct SavedCuff: Equatable {
     let id: UUID
     let name: String
+    var model: String? = nil
 }
 
 @MainActor
@@ -26,7 +27,10 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     @Published private(set) var clockStatus = "Clock not checked"
     @Published private(set) var events: [String] = []
     @Published private(set) var rememberedCuff: SavedCuff?
+    @Published private(set) var pairingIssue: PairingIssue?
     var onMeasurement: ((Data, UUID, String) -> Void)?
+    var onPairingIssue: ((PairingIssue) -> Void)?
+    var onWillConnect: ((UUID) -> Bool)?
 
     private let pressureService = CBUUID(string: "1810")
     private let measurementID = CBUUID(string: "2A35")
@@ -47,8 +51,9 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let text = defaults.string(forKey: "cuffID"), let id = UUID(uuidString: text) {
-            rememberedCuff = SavedCuff(id: id, name: defaults.string(forKey: "cuffName") ?? "Blood pressure cuff")
+            rememberedCuff = SavedCuff(id: id, name: defaults.string(forKey: "cuffName") ?? "Blood pressure cuff", model: defaults.string(forKey: "cuffModel"))
         }
+        if let data = defaults.data(forKey: "pairingIssue") { pairingIssue = try? JSONDecoder().decode(PairingIssue.self, from: data) }
         super.init()
     }
 
@@ -66,7 +71,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     func beginHomeVisit() { automaticReconnectPaused = false }
 
     func reconnectIfIdle() {
-        guard hasRememberedCuff, !automaticReconnectPaused, !isActive, pendingAction == nil else { return }
+        guard pairingIssue == nil, hasRememberedCuff, !automaticReconnectPaused, !isActive, pendingAction == nil else { return }
         // Automatic retries never ask for Bluetooth permission or interrupt an unavailable radio.
         guard CBManager.authorization == .allowedAlways else { return }
         if let central, central.state != .poweredOn { return }
@@ -118,6 +123,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func connect(id: UUID) {
         guard let central, central.state == .poweredOn, let peripheral = peripherals[id] else { return }
+        guard onWillConnect?(id) != false else { return }
         automaticReconnectPaused = false
         central.stopScan()
         deadline?.cancel()
@@ -155,6 +161,9 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         stop()
         defaults.removeObject(forKey: "cuffID")
         defaults.removeObject(forKey: "cuffName")
+        defaults.removeObject(forKey: "cuffModel")
+        defaults.removeObject(forKey: "pairingIssue")
+        pairingIssue = nil
         rememberedCuff = nil
         nearby = []
         peripherals = [:]
@@ -214,6 +223,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard peripheral === current else { return }
+        if handlePairingFailure(error) { return }
         fail("Could not connect", detail: error?.localizedDescription ?? "Enter pairing mode and try again.")
     }
 
@@ -231,6 +241,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         // Explicit Disconnect, Forget and app-background actions clear current, so they
         // never restart a connection. Keep an unexpected remote disconnect recoverable.
         guard peripheral === current else { return }
+        if handlePairingFailure(error) { return }
         deadline?.cancel()
         measurement = nil
         isReady = false
@@ -255,6 +266,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === current else { return }
+        if handlePairingFailure(error) { return }
         guard error == nil, let services = peripheral.services else {
             fail("Could not read cuff services", detail: error?.localizedDescription ?? "Reconnect and try again.")
             return
@@ -273,6 +285,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard peripheral === current else { return }
+        if handlePairingFailure(error) { return }
         if service.uuid == pressureService {
             guard error == nil, let characteristic = service.characteristics?.first(where: { $0.uuid == measurementID }),
                   characteristic.properties.contains(.indicate) else {
@@ -300,6 +313,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === current, characteristic.uuid == dateTimeID else { return }
+        if handlePairingFailure(error) { return }
         clockStatus = error == nil ? "Cuff clock set from iPhone" : "Clock update failed; check reading times"
         record(error == nil ? "Clock write acknowledged" : "Clock write failed")
         subscribe(peripheral)
@@ -313,6 +327,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === current, characteristic.uuid == measurementID else { return }
+        if handlePairingFailure(error) { return }
         guard error == nil, characteristic.isNotifying else {
             fail("Could not receive readings", detail: error?.localizedDescription ?? "Accept the pairing request and reconnect.")
             return
@@ -323,7 +338,9 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         defaults.set(peripheral.identifier.uuidString, forKey: "cuffID")
         let name = peripheral.name ?? "Blood pressure cuff"
         defaults.set(name, forKey: "cuffName")
-        rememberedCuff = SavedCuff(id: peripheral.identifier, name: name)
+        rememberedCuff = SavedCuff(id: peripheral.identifier, name: name, model: defaults.string(forKey: "cuffModel"))
+        defaults.removeObject(forKey: "pairingIssue")
+        pairingIssue = nil
         status = "Ready for a reading"
         detail = "Press START on your cuff. Keep Sanguine open until the reading arrives."
         record("Measurement indications enabled")
@@ -331,6 +348,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard peripheral === current else { return }
+        if handlePairingFailure(error) { return }
         guard error == nil, let data = characteristic.value else {
             record("Characteristic read failed: \(characteristic.uuid.uuidString)")
             if characteristic.uuid == measurementID {
@@ -344,7 +362,12 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
             onMeasurement?(data, peripheral.identifier, peripheral.name ?? "A&D UA-651BLE")
         case "2A19":
             if let percent = data.first, percent <= 100 { battery = Int(percent) }
-        case "2A24": record("Model information received")
+        case "2A24":
+            if let model = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                defaults.set(model, forKey: "cuffModel")
+                rememberedCuff?.model = model
+            }
+            record("Model information received")
         case "2A49": record("Blood pressure feature information received")
         default: break
         }
@@ -370,5 +393,21 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
             guard !Task.isCancelled else { return }
             action()
         }
+    }
+
+    @discardableResult
+    func handlePairingFailure(_ error: Error?) -> Bool {
+        guard CuffCapabilities.isRemovedPairingError(error), let saved = rememberedCuff,
+              CuffCapabilities.hasSingleReceiverPairing(name: saved.name, model: saved.model) else { return false }
+        stop()
+        automaticReconnectPaused = true
+        let issue = pairingIssue ?? PairingIssue(deviceID: saved.id, deviceName: saved.name, detectedAt: .now)
+        pairingIssue = issue
+        defaults.set(try? JSONEncoder().encode(issue), forKey: "pairingIssue")
+        status = "Cuff pairing needs repair"
+        detail = "This cuff no longer recognizes this iPhone's pairing. This model remembers one phone, so pairing it with another phone can cause this."
+        record("Cuff reported removed pairing information; automatic retries paused")
+        onPairingIssue?(issue)
+        return true
     }
 }

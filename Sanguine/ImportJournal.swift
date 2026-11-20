@@ -11,6 +11,9 @@ struct PendingReading: Codable, Identifiable, Equatable {
     let includePulse: Bool
     var bloodPressureSaved = false
     var pulseSaved = false
+    var ownershipReviewRequired: Bool?
+
+    var needsOwnershipReview: Bool { ownershipReviewRequired == true }
 
     var needsPulse: Bool { includePulse && measurement.pulse != nil && !pulseSaved }
     var isComplete: Bool { bloodPressureSaved && !needsPulse }
@@ -41,6 +44,7 @@ struct ImportState: Codable, Equatable {
     var version = 1
     var pending: [PendingReading] = []
     var completed: Set<String> = []
+    var pairingReview: PairingReview?
 }
 
 /// Mutations are committed to disk before they become visible to callers.
@@ -94,6 +98,26 @@ final class ImportJournal {
         try discard(ids: [id])
     }
 
+    func beginPairingReview(deviceID: String, at date: Date = .now) throws {
+        try mutate { state in
+            let ids = (state.pairingReview?.deviceIDs ?? []).union([deviceID])
+            state.pairingReview = PairingReview(active: true, cutoff: date, deviceIDs: ids)
+        }
+    }
+
+    func registerRecoveryDevice(_ id: String) throws {
+        guard state.pairingReview?.active == true, state.pairingReview?.deviceIDs.contains(id) != true else { return }
+        try mutate { $0.pairingReview?.deviceIDs.insert(id) }
+    }
+
+    func finishPairingReview(at date: Date = .now) throws {
+        guard !state.pending.contains(where: { $0.needsOwnershipReview }) else { throw JournalError.reviewStillPending }
+        try mutate {
+            $0.pairingReview?.active = false
+            $0.pairingReview?.cutoff = date
+        }
+    }
+
     /// Explicitly retry a previously completed or removed reading without dropping
     /// progress for an item that is already in the queue.
     func retry(_ reading: PendingReading) throws {
@@ -127,5 +151,11 @@ final class ImportJournal {
 
 enum JournalError: LocalizedError {
     case unsupportedVersion
-    var errorDescription: String? { "This app version cannot read the local import queue. It has been left intact." }
+    case reviewStillPending
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedVersion: return "This app version cannot read the local import queue. It has been left intact."
+        case .reviewStillPending: return "Review or remove the waiting cuff readings before resuming automatic saves."
+        }
+    }
 }
