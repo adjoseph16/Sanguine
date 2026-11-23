@@ -10,6 +10,10 @@ enum CuffSetupEvent {
     case changed([SavedCuff])
     case selected(SavedCuff)
     case dismissed
+    case pickerPresented
+    case authorizationPending
+    case removed(UUID)
+    case diagnostic(String)
     case failed(String)
     case invalidated(String)
 }
@@ -39,9 +43,9 @@ final class SystemCuffSetup: CuffSetupManaging {
     var onEvent: ((CuffSetupEvent) -> Void)?
     private var session: ASAccessorySession?
     private let information: [String: Any]
-    private var selected: SavedCuff?
-    private var migrationID: UUID?
-    private var pickerFailed = false
+    private var handoff = CuffPickerHandoff()
+    private var generation = UUID()
+    private var authorizationDeadline: Task<Void, Never>?
 
     init(information: [String: Any] = Bundle.main.infoDictionary ?? [:]) {
         self.information = information
@@ -63,6 +67,10 @@ final class SystemCuffSetup: CuffSetupManaging {
             onEvent?(.invalidated(error))
             return
         }
+        generation = UUID()
+        let activeGeneration = generation
+        handoff.cancel()
+        authorizationDeadline?.cancel()
         let previous = session
         let activeSession = ASAccessorySession()
         session = activeSession
@@ -71,47 +79,101 @@ final class SystemCuffSetup: CuffSetupManaging {
             // The session is explicitly bound to the main queue. Ignore callbacks
             // from a replaced session, including its invalidation event.
             MainActor.assumeIsolated {
-                guard let self, let activeSession, self.session === activeSession else { return }
+                guard let self, let activeSession, self.session === activeSession,
+                      self.generation == activeGeneration else { return }
                 self.handle(event)
             }
         }
     }
 
     private func handle(_ event: ASAccessoryEvent) {
+        onEvent?(.diagnostic("iOS setup event \(event.eventType.rawValue); accessory state \(event.accessory.map { String($0.state.rawValue) } ?? "none"); authorized cuffs \(accessories.count)"))
         switch event.eventType {
         case .activated: onEvent?(.activated(accessories))
         case .accessoryAdded:
-            if let accessory = event.accessory, accessory.state == .authorized, let id = accessory.bluetoothIdentifier {
-                selected = SavedCuff(id: id, name: accessory.displayName, model: "UA-651BLE")
-            }
+            // The initial event can still be awaiting authorization. Keep its ID
+            // so accessoryChanged can finish the handoff, even after dismissal.
+            if let id = event.accessory?.bluetoothIdentifier { handoff.added(id: id) }
             onEvent?(.changed(accessories))
-        case .accessoryChanged, .accessoryRemoved, .migrationComplete:
+            deliverSelectionIfReady()
+        case .accessoryChanged, .migrationComplete:
             onEvent?(.changed(accessories))
+            if let accessory = event.accessory, accessory.state == .unauthorized,
+               let id = accessory.bluetoothIdentifier { onEvent?(.removed(id)) }
+            deliverSelectionIfReady()
+        case .accessoryRemoved:
+            onEvent?(.changed(accessories))
+            if let id = event.accessory?.bluetoothIdentifier { onEvent?(.removed(id)) }
+        case .pickerDidPresent:
+            guard handoff.requestID != nil else { return }
+            handoff.presented()
+            onEvent?(.pickerPresented)
         case .pickerSetupFailed:
-            pickerFailed = true
-            selected = nil
-            onEvent?(.failed(event.error?.localizedDescription ?? "The cuff could not be set up. Enter Pr mode again and retry."))
+            pickerFailed(event.error?.localizedDescription ?? "The cuff could not be set up. Enter Pr mode again and retry.")
         case .pickerDidDismiss:
-            // Migration may generate migrationComplete rather than accessoryAdded.
-            let choice = selected ?? accessories.first(where: { $0.id == migrationID })
-            selected = nil
-            migrationID = nil
-            if !pickerFailed, let choice { onEvent?(.selected(choice)) }
-            onEvent?(.dismissed)
+            guard handoff.requestID != nil else { return }
+            handoff.dismissed()
+            if let error = handoff.error {
+                handoff.cancel()
+                onEvent?(.failed(error))
+                onEvent?(.dismissed)
+            } else if deliverSelectionIfReady() {
+                onEvent?(.dismissed)
+            } else if handoff.hasPendingSelection {
+                onEvent?(.authorizationPending)
+                waitForAuthorization()
+            } else {
+                handoff.cancel() // Dismissed without a selection.
+                onEvent?(.dismissed)
+            }
         case .invalidated:
+            handoff.cancel()
+            authorizationDeadline?.cancel()
             onEvent?(.invalidated(event.error?.localizedDescription ?? "iPhone cuff setup is unavailable. Retry setup or close and reopen Sanguine."))
         default: break
         }
     }
 
+    @discardableResult
+    private func deliverSelectionIfReady() -> Bool {
+        guard let cuff = handoff.takeSelection(authorized: accessories) else { return false }
+        authorizationDeadline?.cancel()
+        onEvent?(.selected(cuff))
+        return true
+    }
+
+    private func pickerFailed(_ message: String) {
+        guard handoff.requestID != nil else { return }
+        handoff.failed(message)
+        if handoff.isVisible {
+            // Apple requires dismissal before presenting another picker.
+            onEvent?(.diagnostic("iOS setup failed; waiting for picker dismissal"))
+        } else {
+            handoff.cancel()
+            authorizationDeadline?.cancel()
+            onEvent?(.failed(message))
+        }
+    }
+
+    private func waitForAuthorization() {
+        authorizationDeadline?.cancel()
+        let request = handoff.requestID
+        authorizationDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            guard let self, self.handoff.requestID == request else { return }
+            self.handoff.cancel()
+            self.onEvent?(.failed("iOS setup closed before authorizing the cuff. Try connecting a cuff already set up with iOS, or restart iPhone setup."))
+        }
+    }
+
     func showPicker(migrating cuff: SavedCuff?) {
-        selected = nil
-        migrationID = cuff?.id
-        pickerFailed = false
         guard let session else {
             onEvent?(.failed("iPhone cuff setup is not active. Restart iPhone setup and try again."))
             return
         }
+        let request = handoff.begin(migrating: cuff?.id, authorized: accessories)
+        let activeGeneration = generation
+        authorizationDeadline?.cancel()
         let descriptor = ASDiscoveryDescriptor()
         descriptor.supportedOptions = [.bluetoothPairingLE]
         descriptor.bluetoothServiceUUID = CBUUID(string: CuffSetupConfiguration.serviceUUID)
@@ -127,11 +189,13 @@ final class SystemCuffSetup: CuffSetupManaging {
             item = ASPickerDisplayItem(name: "A&D UA-651BLE", productImage: image, descriptor: descriptor)
         }
         session.showPicker(for: [item]) { [weak self] error in
-            guard let error else { return }
-            MainActor.assumeIsolated {
-                self?.pickerFailed = true
-                self?.selected = nil
-                self?.onEvent?(.failed(error.localizedDescription))
+            guard let message = error?.localizedDescription else { return }
+            // Only the session event handler has a guaranteed main queue. The
+            // completion may arrive later or on another queue.
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == activeGeneration,
+                      self.handoff.acceptsCompletion(for: request) else { return }
+                self.pickerFailed(message)
             }
         }
     }

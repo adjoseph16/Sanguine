@@ -127,6 +127,8 @@ final class CuffSetupTests: XCTestCase {
         let (_, saved, setup, cuff) = fixture()
         setup.emit(.activated([saved]))
         setup.emit(.changed([]))
+        XCTAssertNotNil(cuff.rememberedCuff)
+        setup.emit(.removed(saved.id))
         XCTAssertNil(cuff.rememberedCuff)
         XCTAssertNil(cuff.pairingIssue)
     }

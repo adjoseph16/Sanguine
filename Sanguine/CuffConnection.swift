@@ -503,13 +503,21 @@ extension CuffConnection {
                 detail = "One quick confirmation lets iOS manage this cuff and helps repair its pairing if it changes."
             }
         case .changed(let cuffs):
-            let savedWasAuthorized = rememberedCuff.map { saved in authorizedCuffs.contains { $0.id == saved.id } } == true
+            // An authorization snapshot can briefly omit a cuff while setup is
+            // still in progress. Only an explicit removal revokes the preference.
             authorizedCuffs = cuffs
-            if savedWasAuthorized, pairingIssue == nil, let saved = rememberedCuff,
-               !cuffs.contains(where: { $0.id == saved.id }) {
+        case .removed(let id):
+            authorizedCuffs.removeAll { $0.id == id }
+            if pairingIssue == nil, rememberedCuff?.id == id {
                 forget()
                 detail = "The cuff is no longer authorized for Sanguine in iOS accessory setup. Connect it again when you're ready."
             }
+        case .pickerPresented:
+            record("iOS accessory picker presented")
+        case .authorizationPending:
+            record("Waiting for iOS cuff authorization after picker dismissal")
+        case .diagnostic(let message):
+            record(message)
         case .selected(let cuff):
             if !authorizedCuffs.contains(where: { $0.id == cuff.id }) { authorizedCuffs.append(cuff) }
             setupBusy = false
