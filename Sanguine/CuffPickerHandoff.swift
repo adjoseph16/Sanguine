@@ -31,12 +31,23 @@ struct CuffPickerHandoff {
 
     mutating func takeSelection(authorized: [SavedCuff]) -> SavedCuff? {
         guard requestID != nil, didDismiss, error == nil else { return nil }
-        // A snapshot may include the new authorization before accessoryAdded.
-        // Use only an explicit candidate, migration target or newly authorized ID.
-        let targetIDs = candidates.union(migrationID.map { [$0] } ?? [])
-            .union(Set(authorized.map(\.id)).subtracting(initiallyAuthorized))
-        let matches = authorized.filter { targetIDs.contains($0.id) }
-        guard matches.count == 1, let selected = matches.first else { return nil }
+        let target: UUID
+        if !candidates.isEmpty {
+            // An explicit selection takes precedence over unrelated snapshot
+            // changes. Wait for that selection rather than falling back while
+            // its authorization is still pending; multiple candidates are ambiguous.
+            guard candidates.count == 1, let candidate = candidates.first else { return nil }
+            target = candidate
+        } else if let migrationID {
+            target = migrationID
+        } else {
+            // A new authorization may arrive without an accessoryAdded event,
+            // including after dismissal. Existing authorizations aren't selections.
+            let addedIDs = Set(authorized.map(\.id)).subtracting(initiallyAuthorized)
+            guard addedIDs.count == 1, let added = addedIDs.first else { return nil }
+            target = added
+        }
+        guard let selected = authorized.first(where: { $0.id == target }) else { return nil }
         cancel()
         return selected
     }

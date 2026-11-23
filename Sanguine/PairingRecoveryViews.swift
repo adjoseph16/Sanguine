@@ -63,7 +63,18 @@ struct PairingRecoveryView: View {
                     } else {
                         Section("2. Pair the cuff again") {
                             Text("With the cuff off, hold START until Pr appears, then release. Tap Connect cuff below and select your cuff in the iPhone setup prompt. Accept a pairing request if shown.")
-                            Button("Connect cuff") { cuff.scan() }
+                            if !cuff.authorizedCuffs.isEmpty {
+                                Text("Already finished iPhone setup? Choose the cuff below to finish its measurement connection; another pairing prompt isn't needed.")
+                                ForEach(cuff.authorizedCuffs, id: \.id) { saved in
+                                    Button { cuff.connectAuthorizedCuff(id: saved.id) } label: {
+                                        VStack(alignment: .leading) {
+                                            Text("Connect \(saved.name)")
+                                            Text(String(saved.id.uuidString.suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        }
+                                    }.disabled(cuff.setupBusy || cuff.isActive || !canReceive)
+                                }
+                            }
+                            Button("Set up a cuff with iPhone") { cuff.scan() }
                                 .disabled(cuff.setupBusy || cuff.isActive || !canReceive)
                             if !cuff.usesSystemSetup {
                                 ForEach(cuff.nearby) { candidate in
@@ -95,7 +106,12 @@ struct PairingRecoveryView: View {
                             }
                         }
                     }
-                    if cuff.setupBusy { Section { ProgressView("Follow the iPhone prompt…") } }
+                    if cuff.setupBusy {
+                        Section {
+                            ProgressView(cuff.setupPickerVisible ? "Follow the iPhone prompt…" : "Waiting for iPhone setup…")
+                            Button("Cancel cuff setup") { cuff.cancelSetup() }
+                        }
+                    }
                 } else {
                     Section("Connection repaired") {
                         Label("Your cuff is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)

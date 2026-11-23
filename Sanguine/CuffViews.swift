@@ -6,12 +6,19 @@ struct CuffCard: View {
     let autoReconnectEnabled: Bool
     private enum Sheet: String, Identifiable { case help, repair; var id: String { rawValue } }
     @State private var sheet: Sheet?
+
+    private var shouldReconnect: Bool {
+        autoReconnectEnabled && canReceive && sheet == nil && !cuff.setupBusy
+            && (cuff.pairingIssue == nil || cuff.canReconnectAfterRepair)
+            && (!cuff.usesSystemSetup || cuff.setupActivated)
+    }
+
     var body: some View {
         Card {
             HStack {
                 Label("Your cuff", systemImage: "antenna.radiowaves.left.and.right").font(.headline)
                 Spacer()
-                if cuff.isScanning || cuff.isConnecting { ProgressView() }
+                if cuff.isScanning || cuff.isConnecting || cuff.setupBusy { ProgressView() }
                 if cuff.isReady { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
             }
             Text(cuff.status).font(.subheadline.weight(.semibold))
@@ -20,28 +27,19 @@ struct CuffCard: View {
                 Text(cuff.clockStatus).font(.footnote).foregroundStyle(.secondary)
                 if let battery = cuff.battery { Label("Cuff battery \(battery)%", systemImage: "battery.75percent").font(.footnote) }
             }
-            ForEach(cuff.nearby) { candidate in
-                Button { cuff.connect(id: candidate.id) } label: {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(candidate.name)
-                            Text(String(candidate.id.uuidString.suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "plus.circle")
-                    }
-                }.buttonStyle(.bordered).disabled(!canReceive || cuff.isConnecting || cuff.isReady)
-            }
-            if cuff.pairingIssue != nil {
-                Button("Repair cuff connection") { sheet = .repair }
-                    .buttonStyle(.borderedProminent).disabled(!canReceive)
-            } else if cuff.needsSetupConfirmation {
-                Button("Confirm cuff setup") { cuff.confirmCuffSetup() }
-                    .buttonStyle(.borderedProminent).disabled(!canReceive || cuff.setupBusy)
-                Text("Your saved cuff needs a one-time iOS confirmation before reconnecting.")
-                    .font(.footnote).foregroundStyle(.secondary)
+            if cuff.setupBusy {
+                Button("Cancel cuff setup") { cuff.cancelSetup() }.buttonStyle(.bordered)
             } else if cuff.isActive {
                 Button(cuff.isScanning ? "Stop looking" : "Disconnect") { cuff.disconnectForNow() }.buttonStyle(.bordered)
+            } else if let issue = cuff.pairingIssue {
+                if cuff.canReconnectAfterRepair {
+                    Button("Reconnect cuff") { cuff.reconnect() }.buttonStyle(.borderedProminent).disabled(!canReceive)
+                }
+                Button(issue.canPairAgain ? "Finish cuff connection" : "Repair cuff connection") { sheet = .repair }
+                    .buttonStyle(.bordered).disabled(!canReceive)
+            } else if cuff.needsSetupConfirmation {
+                Button("Confirm cuff setup") { cuff.confirmCuffSetup() }.buttonStyle(.borderedProminent).disabled(!canReceive)
+                Text("Your saved cuff needs a one-time iOS confirmation before reconnecting.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 if cuff.hasRememberedCuff {
                     Button("Reconnect cuff") { cuff.reconnect() }.buttonStyle(.borderedProminent).disabled(!canReceive)
@@ -52,27 +50,41 @@ struct CuffCard: View {
                     Button("Find by name") { cuff.scan(byName: true) }.font(.footnote).disabled(!canReceive)
                 }
             }
-            if cuff.setupBusy { Label("Follow the iPhone setup prompt", systemImage: "iphone").font(.footnote) }
+            ForEach(cuff.nearby) { candidate in
+                Button { cuff.connect(id: candidate.id) } label: {
+                    HStack {
+                        Text(candidate.name)
+                        Spacer()
+                        Text(String(candidate.id.uuidString.suffix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                }.buttonStyle(.bordered).disabled(!canReceive || cuff.isConnecting || cuff.isReady || cuff.setupBusy)
+            }
             if let error = cuff.setupError {
                 Text(error).font(.footnote).foregroundStyle(.secondary)
                 if cuff.usesSystemSetup { Button("Restart iPhone setup") { cuff.restartSetup() }.font(.footnote) }
             }
-            Button("Pairing help") { sheet = .help }.font(.footnote)
+            Button("Pairing help") { sheet = .help }.font(.footnote).disabled(cuff.setupBusy)
             Text("A&D Medical UA-651BLE · Keep this app open to sync.").font(.footnote).foregroundStyle(.secondary)
         }
-        .disabled(cuff.setupBusy)
         .sheet(item: $sheet) { choice in
             switch choice {
             case .help: PairingHelp(cuff: cuff)
             case .repair: PairingRecoveryView(cuff: cuff, canReceive: canReceive)
             }
         }
-        .onChange(of: cuff.pairingIssue?.id, initial: true) { _, issue in
-            if issue != nil { sheet = .repair }
+        .onChange(of: cuff.pairingIssue, initial: true) { _, issue in
+            // Once removal is complete, let a saved iOS authorization reconnect
+            // on home instead of reopening the repair sheet on every launch.
+            if let issue, !issue.canPairAgain { sheet = .repair }
         }
-        .task(id: autoReconnectEnabled && canReceive && sheet == nil && !cuff.setupBusy) {
-            guard autoReconnectEnabled, canReceive, sheet == nil, !cuff.setupBusy else { return }
-            cuff.beginHomeVisit()
+        .onChange(of: autoReconnectEnabled, initial: true) { _, enabled in
+            if enabled && sheet == nil { cuff.beginHomeVisit() }
+        }
+        .onChange(of: sheet) { _, choice in
+            if choice == nil && autoReconnectEnabled { cuff.beginHomeVisit() }
+        }
+        .task(id: shouldReconnect) {
+            guard shouldReconnect else { return }
             await HomeReconnectLoop.run { cuff.reconnectIfIdle() }
         }
     }

@@ -62,8 +62,9 @@ struct ContentView: View {
                 if ids.isEmpty { selectingReadings = false }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { model.cuff.stop() }
+                if phase == .background { model.cuff.setForegroundActive(false) }
                 if phase == .active {
+                    model.cuff.setForegroundActive(true)
                     model.refreshPermissions()
                     Task { await model.saveWaiting() }
                 }

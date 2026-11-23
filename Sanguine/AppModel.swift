@@ -27,10 +27,10 @@ final class AppModel: ObservableObject {
     var ownershipReviewCount: Int { pending.filter(\.needsOwnershipReview).count }
     var healthAvailable: Bool { health.available }
 
-    init(health: HealthWriting? = nil, journal: ImportJournal? = nil, defaults: UserDefaults = .standard) {
+    init(health: HealthWriting? = nil, journal: ImportJournal? = nil, defaults: UserDefaults = .standard, connection: CuffConnection? = nil) {
         self.defaults = defaults
         self.health = health ?? HealthWriter()
-        cuff = CuffConnection(defaults: defaults)
+        cuff = connection ?? CuffConnection(defaults: defaults)
         includePulse = defaults.bool(forKey: "includePulse")
         do {
             self.journal = try journal ?? ImportJournal()

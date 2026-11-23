@@ -86,3 +86,23 @@ Validation: 75 unit tests passed; the existing Health-store integration test ski
 Checked the home screen, Settings, pairing and recovery guidance, review/removal dialogs, permission text, privacy manifest and README against the storage and Health-writing code. Copy now explains on-device review storage (including other people's cuff readings), no automatic expiry, retention until all requested saves finish or removal, retained identifiers/preferences/recovery state, and the latest reading remaining in memory after queue removal. It distinguishes local queue removal from Apple Health records and cuff memory, and explains verification of Sanguine's own Health writes without read permission.
 
 The existing two UI tests passed with the updated privacy labels, and the final simulator build succeeded. The README screenshot was refreshed from that UI run. This change updates communication only; storage, review gates, permissions and Bluetooth behavior are unchanged.
+
+
+## Picker handoff and recovery reconnect regressions (November 23)
+
+Physical testing exposed a lost selection when the first accessoryAdded event wasn't authorized yet. A later authorization snapshot updated the list without starting the measurement connection. Persisted recovery state then blocked home reconnection and reopened repair after relaunch. An early button press could also be dropped before session activation, and a missing picker event left the entire cuff card disabled.
+
+Regression coverage now feeds the adapter's value-based selection reducer with delayed authorization before/after dismissal, migration and snapshot-only selection, multiple cuffs, duplicate events, cancellation and superseded requests. Lifecycle tests check queued early actions, exact-ID choices after cancellation, approved recovery targets after relaunch, presentation/activation timeouts, visible-picker cancellation, removal completion after cancellation, background handoff and protected ownership review for replacement UUIDs. System setup diagnostics remain in memory and contain no blood pressure or pulse values.
+
+Physical retest:
+
+1. Install this update over the existing app so the current waiting readings and recovery state remain available.
+2. Keep Sanguine open on Home and wake the cuff. If the remembered cuff is already authorized by iOS and removal was previously confirmed, Sanguine should attempt the measurement connection without another pairing prompt. Watch Starting Bluetooth → Connecting → Preparing cuff → Ready for a reading.
+3. If the app still offers Finish cuff connection, open it. If the cuff appears among accessories already set up with iOS, tap Connect beside its actual name/identifier. This finishes the connection without restarting pairing. Use Set up a cuff with iPhone only if another system setup is needed.
+4. Cancel setup or let a missing prompt time out. Controls must become available without force quitting. Retry immediately; callbacks from the prior session must not reopen or alter the new operation. A visible picker may remain open while pairing; Cancel cuff setup is also available after returning to Sanguine.
+5. Complete pairing, including returning from the background while the recovery sheet is open. Sanguine must finish the live measurement connection before declaring repair complete. Confirm new readings remain held for the one-time ownership review and save only those that are yours.
+6. Repeat the two-phone handoff. If a step still fails, copy the last entries in Settings → Cuff → Connection details; these now include system-picker events, authorization states and the transport handoff.
+
+Validation: 103 unit tests and 2 UI tests passed, with the existing Health-store integration test skipped because simulator write permission is unavailable. The physical-iPhone build succeeded. A normal reconnect of an accessory already approved by iOS doesn't require a new system picker. Simulator tests and an iPhone build cannot establish physical cuff behavior; this updated handoff still requires the above retest.
+
+For command-line checks, override SYMROOT and OBJROOT as well as derivedDataPath when Xcode has a shared custom build location. Otherwise separate simulator/device builds can contend for the same build database.

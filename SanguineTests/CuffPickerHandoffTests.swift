@@ -35,6 +35,76 @@ final class CuffPickerHandoffTests: XCTestCase {
         XCTAssertEqual(handoff.takeSelection(authorized: [existing, selected]), selected)
     }
 
+    func testLateAuthorizationSnapshotWithoutAnAddedEventStillFinishesHandoff() {
+        let existing = cuff(), selected = cuff()
+        var handoff = CuffPickerHandoff()
+        let request = handoff.begin(migrating: nil, authorized: [existing])
+        handoff.dismissed()
+        XCTAssertNil(handoff.takeSelection(authorized: [existing]))
+        XCTAssertFalse(handoff.hasPendingSelection)
+        XCTAssertTrue(handoff.acceptsCompletion(for: request))
+        XCTAssertEqual(handoff.takeSelection(authorized: [existing, selected]), selected)
+        XCTAssertNil(handoff.takeSelection(authorized: [existing, selected]))
+    }
+
+    func testCancelledWaitDoesNotAcceptALateSnapshotWithoutAnAddedEvent() {
+        let selected = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: nil, authorized: [])
+        handoff.dismissed()
+        XCTAssertNil(handoff.takeSelection(authorized: []))
+        handoff.cancel()
+        XCTAssertNil(handoff.takeSelection(authorized: [selected]))
+    }
+
+    func testExplicitCandidateWinsOverMigrationAndUnrelatedNewAuthorization() {
+        let migration = cuff(), selected = cuff(), unrelated = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: migration.id, authorized: [])
+        handoff.added(id: selected.id)
+        handoff.dismissed()
+        XCTAssertEqual(handoff.takeSelection(authorized: [migration, unrelated, selected]), selected)
+    }
+
+    func testExplicitExistingSelectionWinsOverNewSnapshotAuthorization() {
+        let selected = cuff(), unrelated = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: nil, authorized: [selected])
+        handoff.added(id: selected.id)
+        handoff.dismissed()
+        XCTAssertEqual(handoff.takeSelection(authorized: [unrelated, selected]), selected)
+    }
+
+    func testPendingExplicitSelectionDoesNotFallBackToAnotherAuthorizedCuff() {
+        let migration = cuff(), selected = cuff(), unrelated = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: migration.id, authorized: [])
+        handoff.added(id: selected.id)
+        handoff.dismissed()
+        XCTAssertNil(handoff.takeSelection(authorized: [migration, unrelated]))
+        XCTAssertEqual(handoff.takeSelection(authorized: [migration, unrelated, selected]), selected)
+    }
+
+    func testMultipleExplicitCandidatesNeverChooseAnAuthorizedSubsetOrMigration() {
+        let migration = cuff(), first = cuff(), second = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: migration.id, authorized: [])
+        handoff.added(id: first.id)
+        handoff.added(id: second.id)
+        handoff.dismissed()
+        XCTAssertNil(handoff.takeSelection(authorized: [migration, first]))
+        XCTAssertNil(handoff.takeSelection(authorized: [migration, first, second]))
+    }
+
+    func testMigrationTargetWinsOverUnrelatedNewAuthorizationAndWaitsForItsOwn() {
+        let migration = cuff(), unrelated = cuff()
+        var handoff = CuffPickerHandoff()
+        _ = handoff.begin(migrating: migration.id, authorized: [])
+        handoff.dismissed()
+        XCTAssertNil(handoff.takeSelection(authorized: [unrelated]))
+        XCTAssertEqual(handoff.takeSelection(authorized: [unrelated, migration]), migration)
+    }
+
     func testMigrationCompletesWithoutAnAddedEvent() {
         let selected = cuff()
         var handoff = CuffPickerHandoff()

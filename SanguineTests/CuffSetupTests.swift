@@ -184,6 +184,7 @@ private final class TestCuffSetup: CuffSetupManaging {
     var removals: [UUID] = []
     var removalError: Error?
     func activate() { activated = true }
+    func invalidate() { }
     func emit(_ event: CuffSetupEvent) { onEvent?(event) }
     func showPicker(migrating cuff: SavedCuff?) { requests.append(cuff?.id) }
     func remove(id: UUID) async throws {

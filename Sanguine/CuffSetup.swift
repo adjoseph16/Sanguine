@@ -22,6 +22,7 @@ enum CuffSetupEvent {
 protocol CuffSetupManaging: AnyObject {
     var onEvent: ((CuffSetupEvent) -> Void)? { get set }
     func activate()
+    func invalidate()
     func showPicker(migrating cuff: SavedCuff?)
     func remove(id: UUID) async throws
 }
@@ -86,6 +87,15 @@ final class SystemCuffSetup: CuffSetupManaging {
         }
     }
 
+    func invalidate() {
+        generation = UUID()
+        handoff.cancel()
+        authorizationDeadline?.cancel()
+        let previous = session
+        session = nil
+        previous?.invalidate()
+    }
+
     private func handle(_ event: ASAccessoryEvent) {
         onEvent?(.diagnostic("iOS setup event \(event.eventType.rawValue); accessory state \(event.accessory.map { String($0.state.rawValue) } ?? "none"); authorized cuffs \(accessories.count)"))
         switch event.eventType {
@@ -104,7 +114,7 @@ final class SystemCuffSetup: CuffSetupManaging {
         case .accessoryRemoved:
             onEvent?(.changed(accessories))
             if let id = event.accessory?.bluetoothIdentifier { onEvent?(.removed(id)) }
-        case .pickerDidPresent:
+        case .pickerDidPresent, .pickerSetupPairing, .pickerSetupBridging, .pickerSetupRename:
             guard handoff.requestID != nil else { return }
             handoff.presented()
             onEvent?(.pickerPresented)
@@ -114,17 +124,16 @@ final class SystemCuffSetup: CuffSetupManaging {
             guard handoff.requestID != nil else { return }
             handoff.dismissed()
             if let error = handoff.error {
-                handoff.cancel()
-                onEvent?(.failed(error))
+                invalidate()
+                onEvent?(.invalidated(error))
                 onEvent?(.dismissed)
             } else if deliverSelectionIfReady() {
                 onEvent?(.dismissed)
-            } else if handoff.hasPendingSelection {
+            } else {
+                // Authorization/snapshot events can follow dismissal even when
+                // no accessoryAdded event was delivered. Keep a bounded window.
                 onEvent?(.authorizationPending)
                 waitForAuthorization()
-            } else {
-                handoff.cancel() // Dismissed without a selection.
-                onEvent?(.dismissed)
             }
         case .invalidated:
             handoff.cancel()
@@ -149,9 +158,8 @@ final class SystemCuffSetup: CuffSetupManaging {
             // Apple requires dismissal before presenting another picker.
             onEvent?(.diagnostic("iOS setup failed; waiting for picker dismissal"))
         } else {
-            handoff.cancel()
-            authorizationDeadline?.cancel()
-            onEvent?(.failed(message))
+            invalidate()
+            onEvent?(.invalidated(message))
         }
     }
 
@@ -161,8 +169,9 @@ final class SystemCuffSetup: CuffSetupManaging {
         authorizationDeadline = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             guard let self, self.handoff.requestID == request else { return }
-            self.handoff.cancel()
-            self.onEvent?(.failed("iOS setup closed before authorizing the cuff. Try connecting a cuff already set up with iOS, or restart iPhone setup."))
+            if self.deliverSelectionIfReady() { return }
+            self.invalidate()
+            self.onEvent?(.invalidated("No cuff was selected or fully authorized. You can connect a cuff already set up with iOS, or try setup again."))
         }
     }
 
