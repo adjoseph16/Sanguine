@@ -56,6 +56,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     private let setupTimeout: Duration
     private var foregroundAllowed = true
     private var foregroundReconnectID: UUID?
+    private var reportedBluetoothUnavailable = false
     private enum SetupIntent { case reconnect, scan, migrate, authorized(UUID) }
     private enum Action { case scan(Bool), reconnect }
 
@@ -263,28 +264,63 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central === self.central else { return }
-        switch central.state {
-        case .poweredOn: runPendingAction(central)
+        updateBluetoothState(central.state)
+    }
+
+    /// AccessorySetupKit gates CoreBluetooth availability on accessory approval.
+    /// Its poweredOff state alone doesn't establish that the phone's radio is off.
+    func updateBluetoothState(_ state: CBManagerState) {
+        switch state {
+        case .poweredOn:
+            if reportedBluetoothUnavailable && !isActive {
+                if let issue = pairingIssue {
+                    status = issue.canPairAgain ? "Ready to pair again" : "Cuff pairing needs repair"
+                    detail = issue.explanation
+                } else if needsSetupConfirmation {
+                    status = "Confirm cuff setup"
+                    detail = "Confirm your existing cuff with iOS before reconnecting."
+                } else {
+                    status = hasRememberedCuff ? "Ready to reconnect" : "Not connected"
+                    detail = "Bluetooth is available to Sanguine. Connect your cuff when you're ready."
+                }
+            }
+            reportedBluetoothUnavailable = false
+            if let central { runPendingAction(central) }
         case .unknown, .resetting:
             status = "Bluetooth is starting"
             detail = "Please wait a moment."
         case .poweredOff:
             stop()
-            status = "Bluetooth is off"
-            detail = "Turn on Bluetooth in Settings, then scan again."
+            reportedBluetoothUnavailable = true
+            if usesSystemSetup {
+                status = "Cuff connection unavailable"
+                detail = "iOS isn't making Bluetooth available to Sanguine right now. Check Bluetooth and this cuff's access in iPhone Settings, then reconnect."
+                if setupActivated && authorizedCuffs.isEmpty {
+                    status = "Finish iPhone cuff setup"
+                    detail = "iOS hasn't made a cuff available to Sanguine. Complete iPhone cuff setup, or check Bluetooth and cuff access in Settings."
+                }
+            } else {
+                status = "Bluetooth is off"
+                detail = "Turn on Bluetooth in Settings, then scan again."
+            }
         case .unauthorized:
             stop()
-            status = "Bluetooth access needed"
-            detail = "Allow Sanguine to use Bluetooth in Settings, then scan again."
+            reportedBluetoothUnavailable = true
+            status = usesSystemSetup ? "Cuff access needed" : "Bluetooth access needed"
+            detail = usesSystemSetup
+                ? "Allow Sanguine to access this cuff in iPhone accessory settings, then reconnect."
+                : "Allow Sanguine to use Bluetooth in Settings, then scan again."
         case .unsupported:
             stop()
+            reportedBluetoothUnavailable = true
             status = "Bluetooth is unavailable"
             detail = "A physical iPhone is required to connect to the cuff."
         @unknown default:
             stop()
+            reportedBluetoothUnavailable = true
             status = "Bluetooth is unavailable"
         }
-        record("Bluetooth state: \(central.state.rawValue)")
+        record("Bluetooth state: \(state.rawValue)")
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
