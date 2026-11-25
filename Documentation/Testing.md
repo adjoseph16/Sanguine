@@ -33,7 +33,7 @@ Choose an installed simulator name if that device is unavailable. Health sample 
 ## Follow-up hardware checks
 
 - Let the cuff sleep, then wake it and reconnect. Confirm subsequent readings arrive.
-- After receiving a reading, if the cuff closes its BLE link while its display remains on, Sanguine should show Waiting for cuff and keep a reconnect request pending. A subsequent ordinary measurement should arrive without tapping Reconnect. Check Connection details for whether iOS handled auto-reconnection or Sanguine queued the fallback request. Explicit Disconnect and backgrounding must still stop this waiting connection.
+- After receiving a reading, if the cuff closes its BLE link while its display remains on, Sanguine should quietly show Waiting for next reading and keep one reconnect request pending, without a spinner or retry/repair flow. A subsequent ordinary measurement should arrive without tapping Reconnect. Check Connection details for whether iOS handled auto-reconnection or Sanguine queued the fallback request. Explicit Disconnect and backgrounding must still stop this waiting connection.
 - Leave the home screen open with a saved cuff. Sanguine should try reconnecting immediately and every 30 seconds while idle. Opening Settings or pairing help pauses new attempts. Tapping Disconnect pauses automatic attempts until the next home visit or a manual reconnect. Verify that existing scans and connections are never interrupted by a retry.
 - Take an ordinary reading with Sanguine closed, then reopen and reconnect. Check whether the cuff sends the stored record, and confirm its original time. Do not assume historical replay works until tested on this unit.
 - Reconnect again and check that the same timestamped record does not produce a second Health entry.
@@ -66,7 +66,7 @@ On two physical iPhones with the purchased UA-651BLE:
 4. In repair, cancel Remove old pairing at the iOS prompt. The flow must stay at removal, not claim success, and retain the saved device after relaunch. Then complete removal and verify the old pairing disappears from Bluetooth Settings. iOS owns any confirmation prompt.
 5. Put the cuff in Pr mode and tap Connect cuff. Check that it appears in the system picker. If migration, removal or advertising matching fails, use the displayed Bluetooth Settings steps for removal and retry the system picker for discovery. iOS 17 uses the original scan instead. Report the failing step if the system picker cannot discover the cuff; enabling ASK restricts scans, so unrestricted scanning would need a separate build without the ASK declaration.
 6. After successful re-pairing, keep the app open until the cuff finishes sending its history. Every unseen reading must stay in Waiting to save, including any fresh reading taken before finishing review. Check Health to confirm it hasn't been imported. Retry waiting readings and changing Health access must not import held items.
-7. Tap a held reading. Confirm only your own reading with Save this reading to my Apple Health, checking its measured time; remove other people's readings (bulk removal is available). Finish review must remain disabled until no ownership reviews remain and the pairing is repaired.
+7. Tap a held reading. Confirm only your own reading with Yes, save to my Apple Health, checking its measured time; remove other people's readings (bulk removal is available). Finish review must remain disabled until no ownership reviews remain and the pairing is repaired.
 8. Tap Finish review and resume automatic saving. A fresh subsequent measurement should save automatically. A replayed historical or undated reading should require review. Repeat the two-phone handoff, and test a relaunch both before removal and between removal and re-pairing.
 
 Initial cuff reception and Health saving were confirmed by the user before this change. The new AccessorySetupKit migration/removal and two-phone recovery sequence still require the above hardware test.
@@ -106,3 +106,21 @@ Physical retest:
 Validation: 103 unit tests and 2 UI tests passed, with the existing Health-store integration test skipped because simulator write permission is unavailable. The physical-iPhone build succeeded. A normal reconnect of an accessory already approved by iOS doesn't require a new system picker. Simulator tests and an iPhone build cannot establish physical cuff behavior; this updated handoff still requires the above retest.
 
 For command-line checks, override SYMROOT and OBJROOT as well as derivedDataPath when Xcode has a shared custom build location. Otherwise separate simulator/device builds can contend for the same build database.
+
+
+## Reading review and quiet cuff waits (November 24)
+
+The user confirmed the previous pairing-handoff fix works. New changes make the latest reading's ownership/date review label an actual button opening its pending review sheet, and make the ownership approval a prominent checkmarked Yes, save to my Apple Health button. Existing removal, review and Health permission semantics remain in place.
+
+Availability tests cover accessory-scoped poweredOff/unauthorized states, clearing stale errors on poweredOn, and preserving confirmed pairing repair. Listening tests cover disconnect after successful readiness, valid versus malformed packets, suppression of home retries while waiting, Stop listening/background cancellation, and pairing-error precedence. A valid cuff packet is receipt only; Health save status remains separate.
+
+Physical/UI retest:
+
+- With Bluetooth on, Sanguine must not infer the phone's radio is off from an accessory-scoped unavailability state. Check recovery when availability returns.
+- Tap Review whose reading this is on the latest reading. Its waiting-reading sheet must open. Check the time, then use the prominent Yes button only for your own reading; removal remains a separate destructive choice.
+- After a successful cuff transfer and normal disconnect, expect Waiting for next reading, no spinner, and a Stop listening button. Take another measurement with Sanguine open; it should arrive through the one pending native connection without pressing Reconnect. The app's periodic retry task should not run during this wait.
+- Stop listening, backgrounding, or forgetting the cuff must cancel the wait. A genuine removed-pairing error must still enter guided repair, with unreviewed readings protected.
+
+Validation: 117 unit tests and 2 UI tests passed; the existing native Health-store integration test skipped because simulator write permission is unavailable. The iPhone build succeeded.
+
+Quiet listening stays foreground-only. The implementation avoids repeated scans/connection requests, but simulator tests cannot measure physical Bluetooth battery use or confirm the next advertising window on the cuff; those remain device checks.

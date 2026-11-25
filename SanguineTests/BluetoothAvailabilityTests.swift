@@ -51,6 +51,18 @@ final class BluetoothAvailabilityTests: XCTestCase {
         XCTAssertEqual(cuff.status, "Ready to reconnect")
     }
 
+    func testApprovedRecoveryTargetRemainsReadyToReconnectAfterAvailabilityReturns() {
+        let (_, setup, cuff) = fixture(systemSetup: true)
+        setup?.emit(.activated([cuff.rememberedCuff!]))
+        cuff.handlePairingFailure(NSError(domain: CBErrorDomain, code: CBError.Code.peerRemovedPairingInformation.rawValue))
+        cuff.confirmManualPairingRemoval()
+        cuff.updateBluetoothState(.poweredOff)
+        cuff.updateBluetoothState(.poweredOn)
+        XCTAssertTrue(cuff.canReconnectAfterRepair)
+        XCTAssertEqual(cuff.status, "Cuff is set up with iOS")
+        XCTAssertNotNil(cuff.pairingIssue)
+    }
+
     func testAvailabilityChangesNeverClearAConfirmedPairingIssue() {
         let (_, setup, cuff) = fixture(systemSetup: true)
         setup?.emit(.activated([cuff.rememberedCuff!]))

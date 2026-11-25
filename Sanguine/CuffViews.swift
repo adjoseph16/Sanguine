@@ -8,7 +8,7 @@ struct CuffCard: View {
     @State private var sheet: Sheet?
 
     private var shouldReconnect: Bool {
-        autoReconnectEnabled && canReceive && sheet == nil && !cuff.setupBusy
+        autoReconnectEnabled && canReceive && sheet == nil && !cuff.setupBusy && !cuff.isActive
             && (cuff.pairingIssue == nil || cuff.canReconnectAfterRepair)
             && (!cuff.usesSystemSetup || cuff.setupActivated)
     }
@@ -30,7 +30,7 @@ struct CuffCard: View {
             if cuff.setupBusy {
                 Button("Cancel cuff setup") { cuff.cancelSetup() }.buttonStyle(.bordered)
             } else if cuff.isActive {
-                Button(cuff.isScanning ? "Stop looking" : "Disconnect") { cuff.disconnectForNow() }.buttonStyle(.bordered)
+                Button(cuff.isScanning ? "Stop looking" : (cuff.isWaitingForNextReading ? "Stop listening" : "Disconnect")) { cuff.disconnectForNow() }.buttonStyle(.bordered)
             } else if let issue = cuff.pairingIssue {
                 if cuff.canReconnectAfterRepair {
                     Button("Reconnect cuff") { cuff.reconnect() }.buttonStyle(.borderedProminent).disabled(!canReceive)

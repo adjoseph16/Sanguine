@@ -29,7 +29,7 @@ struct SettingsView: View {
                 Section("About") {
                     Text("Sanguine 0.1")
                     Text("Receives readings from your cuff. Follow the cuff's instruction manual for use and interpretation.")
-                    Text("Sync requires Sanguine to be open. Bluetooth may disconnect when the cuff sleeps or the app leaves the foreground.")
+                    Text("Sync requires Sanguine to be open. The cuff may disconnect after transferring readings. Sanguine quietly waits for its next connection; Stop listening or leaving the app cancels that wait.")
                 }
             }
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)

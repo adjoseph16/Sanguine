@@ -23,6 +23,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     @Published private(set) var isScanning = false
     @Published private(set) var isConnecting = false
     @Published private(set) var isReady = false
+    @Published private(set) var isWaitingForNextReading = false
     @Published private(set) var battery: Int?
     @Published private(set) var clockStatus = "Clock not checked"
     @Published private(set) var events: [String] = []
@@ -57,11 +58,14 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     private var foregroundAllowed = true
     private var foregroundReconnectID: UUID?
     private var reportedBluetoothUnavailable = false
+    private var streamWasReady = false
+    private var receivedValidReading = false
+    private var remoteDisconnectHandled = false
     private enum SetupIntent { case reconnect, scan, migrate, authorized(UUID) }
     private enum Action { case scan(Bool), reconnect }
 
     var hasRememberedCuff: Bool { rememberedCuff != nil }
-    var isActive: Bool { isScanning || isConnecting || isReady }
+    var isActive: Bool { isScanning || isConnecting || isReady || isWaitingForNextReading }
     var usesSystemSetup: Bool { setup != nil }
     var authorizedRememberedCuff: SavedCuff? {
         guard setupActivated, let saved = rememberedCuff else { return nil }
@@ -221,6 +225,10 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         isScanning = false
         isConnecting = true
         isReady = false
+        isWaitingForNextReading = false
+        streamWasReady = false
+        receivedValidReading = false
+        remoteDisconnectHandled = false
         battery = nil
         clockStatus = "Checking cuff clock"
         current = peripheral
@@ -244,6 +252,10 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         isScanning = false
         isConnecting = false
         isReady = false
+        isWaitingForNextReading = false
+        streamWasReady = false
+        receivedValidReading = false
+        remoteDisconnectHandled = false
         status = "Not connected"
         detail = "Keep Sanguine open when you want to receive readings."
     }
@@ -274,8 +286,11 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         case .poweredOn:
             if reportedBluetoothUnavailable && !isActive {
                 if let issue = pairingIssue {
-                    status = issue.canPairAgain ? "Ready to pair again" : "Cuff pairing needs repair"
-                    detail = issue.explanation
+                    status = canReconnectAfterRepair ? "Cuff is set up with iOS"
+                        : (issue.canPairAgain ? "Ready to pair again" : "Cuff pairing needs repair")
+                    detail = canReconnectAfterRepair
+                        ? "Bluetooth is available to Sanguine. Wake your cuff to finish the measurement connection."
+                        : issue.explanation
                 } else if needsSetupConfirmation {
                     status = "Confirm cuff setup"
                     detail = "Confirm your existing cuff with iOS before reconnecting."
@@ -338,7 +353,10 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        guard peripheral === current else { return }
+        guard central === self.central, peripheral === current else { return }
+        remoteDisconnectHandled = false
+        isConnecting = !streamWasReady
+        isWaitingForNextReading = streamWasReady
         status = "Preparing cuff"
         record("Connected; discovering services")
         // A reconnect may have waited much longer than an initial connection attempt.
@@ -368,14 +386,11 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
                                      isReconnecting: Bool, error: Error?) {
         // Explicit Disconnect, Forget and app-background actions clear current, so they
         // never restart a connection. Keep an unexpected remote disconnect recoverable.
-        guard peripheral === current else { return }
+        guard central === self.central, peripheral === current else { return }
         if handlePairingFailure(error) { return }
-        deadline?.cancel()
-        measurement = nil
-        isReady = false
-        isConnecting = true
-        status = "Waiting for cuff"
-        detail = "The cuff ended its connection. Sanguine will reconnect automatically when it is available for your next reading. Keep the app open."
+        guard !remoteDisconnectHandled else { return }
+        remoteDisconnectHandled = true
+        waitAfterRemoteDisconnect()
         if let error {
             let reason = error as NSError
             record("Remote disconnect: \(reason.domain) code \(reason.code)")
@@ -460,18 +475,48 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
             fail("Could not receive readings", detail: error?.localizedDescription ?? "Accept the pairing request and reconnect.")
             return
         }
+        measurementStreamBecameReady(id: peripheral.identifier, name: peripheral.name ?? "Blood pressure cuff")
+    }
+
+    /// Invoked after the selected peripheral acknowledges measurement indications.
+    /// The transport-independent transition also makes reconnection policy testable.
+    func measurementStreamBecameReady(id: UUID, name: String) {
         deadline?.cancel()
         isConnecting = false
         isReady = true
-        defaults.set(peripheral.identifier.uuidString, forKey: "cuffID")
-        let name = peripheral.name ?? "Blood pressure cuff"
+        isWaitingForNextReading = false
+        streamWasReady = true
+        defaults.set(id.uuidString, forKey: "cuffID")
         defaults.set(name, forKey: "cuffName")
-        rememberedCuff = SavedCuff(id: peripheral.identifier, name: name, model: defaults.string(forKey: "cuffModel"))
+        rememberedCuff = SavedCuff(id: id, name: name, model: defaults.string(forKey: "cuffModel"))
         defaults.removeObject(forKey: "pairingIssue")
         pairingIssue = nil
         status = "Ready for a reading"
         detail = "Press START on your cuff. Keep Sanguine open until the reading arrives."
         record("Measurement indications enabled")
+    }
+
+    func receiveMeasurementPacket(_ data: Data, deviceID: UUID, deviceName: String) {
+        // Receipt isn't a Health save, and malformed packets aren't a transfer.
+        if (try? BloodPressureDecoder.decode(data)) != nil { receivedValidReading = true }
+        onMeasurement?(data, deviceID, deviceName)
+    }
+
+    func waitAfterRemoteDisconnect() {
+        deadline?.cancel()
+        measurement = nil
+        isReady = false
+        let quiet = streamWasReady || receivedValidReading
+        isWaitingForNextReading = quiet
+        isConnecting = !quiet
+        status = quiet ? "Waiting for next reading" : "Waiting for cuff"
+        if receivedValidReading {
+            detail = "A reading was received. Your cuff can disconnect between transfers; keep Sanguine open for the next measurement."
+        } else if quiet {
+            detail = "Your cuff disconnected after connecting successfully. Sanguine is quietly waiting for its next connection."
+        } else {
+            detail = "The cuff disconnected before setup finished. Sanguine is waiting to finish the connection when it is available."
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
@@ -487,7 +532,7 @@ final class CuffConnection: NSObject, ObservableObject, @preconcurrency CBCentra
         switch characteristic.uuid.uuidString {
         case "2A35":
             record("Received measurement packet (\(data.count) bytes)")
-            onMeasurement?(data, peripheral.identifier, peripheral.name ?? "A&D UA-651BLE")
+            receiveMeasurementPacket(data, deviceID: peripheral.identifier, deviceName: peripheral.name ?? "A&D UA-651BLE")
         case "2A19":
             if let percent = data.first, percent <= 100 { battery = Int(percent) }
         case "2A24":
