@@ -28,9 +28,21 @@ struct ReadingReview: View {
                     } else {
                         Text("Check the time on this reading. The cuff may send earlier stored measurements, so the time received isn't always the time measured.")
                         DatePicker("Measured", selection: $date, in: ...Date.now, displayedComponents: [.date, .hourAndMinute])
-                        Button(reading.needsOwnershipReview ? "Save this reading to my Apple Health" : "Confirm time and save") {
+                        Button {
                             Task { await model.confirmDate(id: reading.id, date: date); dismiss() }
-                        }.disabled(model.isSaving)
+                        } label: {
+                            Label(reading.needsOwnershipReview ? "Yes, save to my Apple Health" : "Confirm time and save",
+                                  systemImage: "checkmark.circle.fill")
+                                .font(.headline)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .tint(sanguineTint)
+                        .accessibilityIdentifier("SaveReviewedReading")
+                        .disabled(model.isSaving)
                     }
                     Text("Received \(reading.receivedAt.formatted(date: .abbreviated, time: .shortened))").font(.footnote)
                 }

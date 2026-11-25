@@ -82,8 +82,27 @@ struct ContentView: View {
                 PressureValues(measurement: item.measurement)
                 Text(item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Measurement time needs confirmation")
                     .font(.subheadline).foregroundStyle(.secondary)
-                Label(model.latestStatus, systemImage: model.latestStatus == "Saved to Apple Health" ? "checkmark.circle.fill" : "arrow.right.circle")
+                if let waiting = model.pending.first(where: { $0.id == item.id }),
+                   waiting.needsOwnershipReview || waiting.date == nil {
+                    Button {
+                        selectedReading = waiting
+                    } label: {
+                        HStack {
+                            Label(waiting.needsOwnershipReview ? "Review whose reading this is" : "Confirm measurement time",
+                                  systemImage: waiting.needsOwnershipReview ? "person.crop.circle.badge.questionmark" : "clock")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                    }
                     .font(.subheadline.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("ReviewLatestReading")
+                } else if model.latestStatus == "Saved to Apple Health" {
+                    Label(model.latestStatus, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.medium))
+                } else {
+                    Text(model.latestStatus).font(.subheadline.weight(.medium))
+                }
                 if !model.pending.contains(where: { $0.id == item.id }) {
                     Button("Check and retry Health save") { Task { await model.retryLatestSave() } }
                         .font(.subheadline).disabled(model.isSaving || item.date == nil || model.storageError != nil)
