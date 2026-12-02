@@ -1,5 +1,17 @@
 # Sanguine
 
+### A privacy-first blood pressure logger
+
+This app aims to allow people to easily and privately track their blood pressure in Apple Health without ads and without needing to worry about handing their data over to a third-party company. The data lives only on the blood pressure cuff, in Apple Health, and only transitionally in this application until writing to out to Apple Health and deleting. This app will always be fully open source, fully ad-free, and will never sell your data.
+
+I built this for myself, but I figure other people might want to use it as well. Currently, only one cuff is supported, but I'd be happy to test out and integrate others if I can have temporary access to them.
+
+##### Disclaimer
+
+This app is built and maintained by AI - however, there is no AI within the product. No AI will ever have access to your data. The code is here for you to verify: Please feel free to vet my claims yourself.
+
+---
+
 A small, private iPhone bridge from an A&D Medical UA-651BLE blood pressure cuff to Apple Health. Native SwiftUI, CoreBluetooth, AccessorySetupKit, and HealthKit; no third-party dependencies.
 
 ![Sanguine home screen](Documentation/Screenshots/Home.png)
