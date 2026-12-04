@@ -2,11 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAccessorySetupBluetoothNames</key>
+	<array>
+		<string>UA-651BLE</string>
+	</array>
+	<key>NSAccessorySetupBluetoothServices</key>
+	<array>
+		<string>1810</string>
+	</array>
+	<key>NSAccessorySetupKitSupports</key>
+	<array>
+		<string>Bluetooth</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
-
-    <key>NSAccessorySetupKitSupports</key><array><string>Bluetooth</string></array>
-    <key>NSAccessorySetupBluetoothNames</key><array><string>UA-651BLE</string></array>
-    <key>NSAccessorySetupBluetoothServices</key><array><string>1810</string></array>
 </dict>
 </plist>

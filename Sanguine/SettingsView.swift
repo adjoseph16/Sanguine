@@ -27,7 +27,7 @@ struct SettingsView: View {
                 }
                 SavedCuffSection(cuff: model.cuff)
                 Section("About") {
-                    Text("Sanguine 0.1")
+                    Text("Sanguine 1.0")
                     Text("Receives readings from your cuff. Follow the cuff's instruction manual for use and interpretation.")
                     Text("Sync requires Sanguine to be open. The cuff may disconnect after transferring readings. Sanguine quietly waits for its next connection; Stop listening or leaving the app cancels that wait.")
                 }

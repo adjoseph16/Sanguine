@@ -34,7 +34,6 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
-				Sanguine.entitlements,
 			);
 			target = A00000000000000000000010 /* Sanguine */;
 		};
@@ -309,6 +308,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sanguine/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Sanguine;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Sanguine connects directly to your blood pressure cuff to receive measurements without a manufacturer's app or account.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Sanguine does not request permission to read your Health data.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Sanguine saves your cuff's blood pressure and, if you choose, pulse readings to Apple Health.";
@@ -317,7 +317,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.AaronJ.Sanguine;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -338,6 +338,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sanguine/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Sanguine;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "Sanguine connects directly to your blood pressure cuff to receive measurements without a manufacturer's app or account.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Sanguine does not request permission to read your Health data.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Sanguine saves your cuff's blood pressure and, if you choose, pulse readings to Apple Health.";
@@ -346,7 +347,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.AaronJ.Sanguine;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
