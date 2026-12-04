@@ -39,3 +39,6 @@ The UA-651BLE remembers one paired phone. On a confirmed replaced pairing, Sangu
 ## Scope
 
 Foreground sync only. Measurements start using the cuff's physical START button. No remote inflation control, manufacturer cloud connection, clinical classification, or manual measurement entry. Saved history lives in Apple Health; Sanguine holds readings awaiting review or transfer and the latest reading for display during the current session.
+
+## Support
+Submit issues here with GitHub: Use the Issues bar up top, or click [this link](https://github.com/adjoseph16/Sanguine/issues/new) to submit a new issue directly.
