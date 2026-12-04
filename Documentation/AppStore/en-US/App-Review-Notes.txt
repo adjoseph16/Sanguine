@@ -1,0 +1,10 @@
+Sanguine transfers completed blood pressure readings from an A&D Medical UA-651BLE Bluetooth upper-arm monitor to Apple Health. This specific cuff and a physical iPhone are needed for the full workflow. No account or manufacturer app is required.
+
+1. On the Sanguine Home screen, tap Connect a cuff. With the monitor off, hold START until the display reads Pr, then release. Select the cuff in the iPhone setup picker or, on iOS 17, in Sanguine's list.
+2. To test optional pulse, turn on Also save pulse first. Tap Enable Apple Health and allow blood pressure writes and, if requested, Heart Rate writes.
+3. Keep Sanguine open and take a measurement using the monitor according to its manual. When transfer finishes, the latest reading appears on Home. Sanguine shows Saved to Apple Health after confirming the write.
+4. Find the result in Apple Health under Heart, then Blood Pressure. Pulse, if enabled and available, appears under Heart Rate.
+
+After repairing a replaced pairing, Sanguine holds newly received readings for ownership review before saving them. Settings describes local storage, removal, and write permissions.
+
+The listing screenshots show the real Sanguine interface populated with fictional measurements on a simulator. Testing Bluetooth pairing and Health writes requires the hardware above.

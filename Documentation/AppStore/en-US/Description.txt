@@ -1,0 +1,16 @@
+Sanguine brings readings from your A&D Medical UA-651BLE blood pressure monitor straight to Apple Health. Pair once, keep Sanguine open, and take a measurement using the cuff. With your permission, Sanguine saves systolic and diastolic pressure together and can also save pulse as Heart Rate.
+
+Built for privacy
+• Connect directly over Bluetooth without an account or the manufacturer's app.
+• Sanguine has no ads, analytics, or tracking. It doesn't upload your readings to the developer or cuff manufacturer.
+• Sanguine requests permission to write the selected measurements to Apple Health. It requests no Health read permission.
+
+Stay in control
+• Readings awaiting review or transfer stay in protected storage on this iPhone until saved or removed.
+• If another phone replaces your cuff's pairing, Sanguine helps you reconnect and review new imports before saving them to your Apple Health account.
+• Find your saved history in Apple Health. Sharing and iCloud sync follow your iPhone settings.
+
+Requirements
+Requires an iPhone with iOS 17 or later and an A&D Medical UA-651BLE blood pressure monitor. Other cuff models are unsupported. Keep Sanguine open while syncing.
+
+Sanguine transfers measurements from your cuff. It doesn't measure blood pressure itself or provide medical advice. Follow your cuff's instructions for use and interpretation.

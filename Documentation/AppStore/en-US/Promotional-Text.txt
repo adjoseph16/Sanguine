@@ -1,0 +1,1 @@
+Send blood pressure and optional pulse from your A&D Medical UA-651BLE to Apple Health. No account, manufacturer app, ads, or tracking.
